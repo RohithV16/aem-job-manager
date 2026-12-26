@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** F5.3: a literal $[env:...] is a configuration error, not an environment label. */
+/** A literal $[env:...] is a configuration error, not an environment label. */
 class EnvironmentIdentityTest {
 
     @Test

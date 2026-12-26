@@ -122,9 +122,9 @@ function isExcludedDoc(rel) {
   return rel === 'README.md' || rel.startsWith('release-drills/') || rel.startsWith('website-assets/');
 }
 
-// ---------------------------------------------------------------------------
+//
 // Clean generated output directories and copy static docs assets.
-// ---------------------------------------------------------------------------
+//
 const diagramAssets = JSON.parse(fs.readFileSync(path.join(siteRoot, 'src/data/diagram-assets.json'), 'utf8'));
 resetDir(contentRoot);
 resetDir(generatedRoot);
@@ -143,13 +143,18 @@ fs.mkdirSync(publicRoot, { recursive: true });
 fs.copyFileSync(path.join(docsRoot, 'website-assets/brand/icon.svg'), path.join(publicRoot, 'favicon.svg'));
 fs.copyFileSync(path.join(docsRoot, 'website-assets/brand/banner@2x.png'), path.join(publicRoot, 'og-banner.png'));
 
-// ---------------------------------------------------------------------------
+//
 // Configuration index parsed from the canonical configuration guide.
-// ---------------------------------------------------------------------------
+//
 const configSourceRel = 'getting-started/configuration.md';
 const configRaw = fs.readFileSync(path.join(docsRoot, configSourceRel), 'utf8');
 const configFm = parseFrontmatter(configRaw, configSourceRel);
 const configBody = stripLeadingH1(configFm.body, configFm.data.title, configSourceRel);
+
+const JAVA_TYPE_TOKENS = new Set([
+  'Boolean', 'Byte', 'Character', 'Double', 'Float', 'Integer', 'Long', 'Short', 'String', 'Object',
+  'Boolean[]', 'Integer[]', 'Long[]', 'String[]',
+]);
 
 function parseConfigIndex(body) {
   const slugs = new GithubSlugger();
@@ -168,13 +173,23 @@ function parseConfigIndex(body) {
       continue;
     }
     if (!section || /fixed defaults|^related$/i.test(section)) continue;
-    const row = line.match(/^\|\s*`([A-Za-z][A-Za-z0-9]*)`\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*$/);
+    // Four-column tables: Key | Type | Default | What it does
+    const row = line.match(/^\|\s*`([A-Za-z][A-Za-z0-9]*)`\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*$/);
     if (!row) continue;
-    const [, key, def, desc] = row;
+    const [, key, rawType, rawDefault, description] = row;
+    const type = rawType.replace(/^`|`$/g, '').trim();
+    const defaultValue = rawDefault.replace(/^`|`$/g, '').trim();
+    if (!type || !defaultValue || !description) {
+      throw new Error(`Incomplete 4-column config row for ${key} in ${section}`);
+    }
+    if (JAVA_TYPE_TOKENS.has(defaultValue)) {
+      throw new Error(`Generated default for ${key} looks like a Java type token: ${defaultValue}`);
+    }
     keys.push({
       key,
-      default: def,
-      description: desc,
+      type,
+      default: defaultValue,
+      description,
       section,
       sectionSlug,
       anchor: `key-${key}`,
@@ -187,6 +202,12 @@ const configIndex = parseConfigIndex(configBody);
 const configByKey = new Map(configIndex.map((entry) => [entry.key, entry]));
 if (configByKey.size !== configIndex.length) throw new Error('Duplicate configuration key parsed');
 if (configIndex.length === 0) throw new Error('No OSGi keys parsed from configuration.md');
+for (const entry of configIndex) {
+  if (JAVA_TYPE_TOKENS.has(entry.default)) throw new Error(`Invalid generated default for ${entry.key}: ${entry.default}`);
+}
+if (configByKey.get('readOnlyMode')?.default !== 'true' || configByKey.get('viewerGroups')?.default !== '[]') {
+  throw new Error('Generated configuration defaults failed the readOnlyMode/viewerGroups sanity check');
+}
 
 function renderConfigBody(body) {
   const lines = body.split('\n');
@@ -224,9 +245,9 @@ function renderConfigBody(body) {
   return rendered;
 }
 
-// ---------------------------------------------------------------------------
+//
 // API manifest validation and section parsing.
-// ---------------------------------------------------------------------------
+//
 const apiManifest = JSON.parse(fs.readFileSync(path.join(siteRoot, 'src/data/api-pages.json'), 'utf8'));
 const apiGroupById = new Map(apiManifest.groups.map((g) => [g.id, g]));
 for (const page of apiManifest.pages) {
@@ -300,9 +321,9 @@ function resolveApiAnchor(anchor) {
   return `${docUrl('reference/api')}#${anchor}`;
 }
 
-// ---------------------------------------------------------------------------
+//
 // Markdown link/image rewriting.
-// ---------------------------------------------------------------------------
+//
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
 function rewriteTarget(target, sourceRel, isImage) {
   if (!target) return target;
@@ -431,9 +452,9 @@ function normalizeEndpointHeadings(md) {
   }).join('\n');
 }
 
-// ---------------------------------------------------------------------------
+//
 // API endpoint pages + API overview.
-// ---------------------------------------------------------------------------
+//
 const endpointMeta = [];
 const rawPages = new Map();
 const apiEntries = [];
@@ -502,18 +523,28 @@ for (const page of apiManifest.pages) {
 endpointMeta.push(...apiEntries);
 
 const apiGroupsSorted = [...apiManifest.groups].sort((a, b) => a.order - b.order);
+const apiFilterChips = [
+  { id: 'all', label: 'All' },
+  { id: 'reads', label: 'Reads' },
+  { id: 'writes', label: 'Writes' },
+  { id: 'other', label: 'Exports & more' },
+];
+const apiFilterBar = `<div class="api-filter-bar" role="group" aria-label="Filter endpoints by kind" data-pagefind-ignore>
+${apiFilterChips.map((chip, i) => `<button type="button" class="api-filter-chip" data-api-filter="${chip.id}" aria-pressed="${i === 0}">${chip.label}</button>`).join('\n')}
+</div>
+<p class="api-filter-status mono" data-api-filter-status aria-live="polite" data-pagefind-ignore>Showing ${apiEntries.length} of ${apiEntries.length} endpoints.</p>`;
 const apiCardsHtml = apiGroupsSorted.map((group) => {
   const entries = apiEntries.filter((e) => e.api.group === group.id).sort((a, b) => a.order - b.order);
-  const cards = entries.map((e) => `<a class="api-card" href="${e.url}">
+  const cards = entries.map((e) => `<a class="api-card" href="${e.url}" data-api-group="${group.id}" data-api-methods="${escapeHtml(e.api.methods.join(' '))}">
   <span class="api-card-top"><span class="api-card-methods">${e.api.methods.length ? e.api.methods.map(methodBadge).join('') : '<span class="api-kind">Convention</span>'}</span><span class="api-card-arrow" aria-hidden="true">→</span></span>
   <strong>${escapeHtml(e.title)}</strong>
   <span class="api-card-path">${e.api.paths.map((p) => `<code>${escapeHtml(p)}</code>`).join(' ')}</span>
   <span class="api-card-summary">${escapeHtml(e.description)}</span>
 </a>`).join('\n');
-  return `## ${group.label}\n\n<div class="api-cards">\n${cards}\n</div>`;
+  return `<section class="api-group" data-api-group="${group.id}">\n\n## ${group.label}\n\n<div class="api-cards">\n${cards}\n</div>\n\n</section>`;
 }).join('\n\n');
 const apiIntroRewritten = rewriteMarkdown(apiParts.intro, apiSourceRel).trim();
-const apiOverviewHtml = `${apiIntroRewritten}\n\n## Browse endpoints\n\n<p class="api-browse-lede">Every endpoint lives under the dashboard API tree. Generated pages are split from the canonical <code>docs/reference/api.md</code> by the site build.</p>\n\n${apiCardsHtml}\n`;
+const apiOverviewHtml = `${apiIntroRewritten}\n\n## Browse endpoints\n\n<p class="api-browse-lede">Every endpoint lives under the dashboard API tree. Generated pages are split from the canonical <code>docs/reference/api.md</code> by the site build.</p>\n\n${apiFilterBar}\n\n${apiCardsHtml}\n`;
 fs.mkdirSync(path.join(contentRoot, 'docs/reference'), { recursive: true });
 fs.writeFileSync(path.join(contentRoot, 'docs/reference/api.md'), frontmatter({ title: apiFm.data.title, description: apiFm.data.description }) + apiOverviewHtml);
 const apiOverviewRaw = `# HTTP API\n\n${apiIntroRewritten}\n\n## Endpoints\n\n${apiGroupsSorted.map((group) => {
@@ -538,9 +569,9 @@ const apiOverviewEntry = {
   editUrl: `${EDIT_BASE}/docs/reference/api.md`,
 };
 
-// ---------------------------------------------------------------------------
+//
 // Normal documentation pages.
-// ---------------------------------------------------------------------------
+//
 const normalEntries = [];
 const sourceFiles = walkMd(docsRoot).filter((rel) => rel !== apiSourceRel);
 for (const rel of sourceFiles) {
@@ -586,9 +617,9 @@ normalEntries.sort((a, b) => {
   return c !== 0 ? c : a.order - b.order || a.title.localeCompare(b.title);
 });
 
-// ---------------------------------------------------------------------------
+//
 // Changelog split: current page + archive index + archive release pages.
-// ---------------------------------------------------------------------------
+//
 const changelogRaw = fs.readFileSync(path.join(repoRoot, 'CHANGELOG.md'), 'utf8').replace(/\r\n/g, '\n');
 const clLines = changelogRaw.split('\n');
 let clIntroLines = [];
@@ -696,9 +727,9 @@ changelogEntries.push({
   editUrl: `${EDIT_BASE}/CHANGELOG.md`,
 });
 
-// ---------------------------------------------------------------------------
+//
 // Landing feature rows + curated start-here paths, all derived from frontmatter.
-// ---------------------------------------------------------------------------
+//
 const landingByGroup = new Map(LANDING_GROUPS.map((g) => [g.id, []]));
 for (const entry of normalEntries) {
   for (const item of entry.landing || []) {
@@ -746,13 +777,19 @@ function renderHubHtml() {
   }).join('\n');
   const categoryCards = CATEGORY_ORDER.map((category) => {
     const entries = normalEntries.filter((e) => e.category === category && (e.kind === 'doc' || (e.kind === 'api' && e.route === 'reference/api')));
-    const cards = entries.map((e) => `<a class="hub-doc-card" href="${e.url}">
+    const cardFor = (e) => `<a class="hub-doc-card" href="${e.url}">
   <strong>${escapeHtml(e.title)}</strong>
   <span>${escapeHtml(e.description)}</span>
-</a>`).join('\n');
+</a>`;
+    const visible = entries.slice(0, 4).map(cardFor).join('\n');
+    const rest = entries.slice(4);
+    const moreHtml = rest.length
+      ? `<details class="hub-doc-more"><summary class="mono">Show ${rest.length} more guide${rest.length === 1 ? '' : 's'} in ${escapeHtml(category)}</summary><div class="hub-doc-grid">${rest.map(cardFor).join('\n')}</div></details>`
+      : '';
     return `<div class="hub-category" id="hub-cat-${CATEGORY_SLUGS[category]}">
   <div class="hub-category-head"><h3>${escapeHtml(category)}</h3><span class="mono">${entries.length} guide${entries.length === 1 ? '' : 's'}</span></div>
-  <div class="hub-doc-grid">${cards}</div>
+  <div class="hub-doc-grid">${visible}</div>
+  ${moreHtml}
 </div>`;
   }).join('\n');
   return `<div class="hub-wrap">
@@ -760,7 +797,6 @@ function renderHubHtml() {
   <section class="hub-path" aria-labelledby="hub-path-title">
     <div class="hub-path-head">
       <h2 id="hub-path-title">${escapeHtml(DEVELOPER_PATH.title)}</h2>
-      <p>${escapeHtml(DEVELOPER_PATH.intro)}</p>
     </div>
     <ol class="hub-steps hub-steps--path">
 ${steps}
@@ -792,9 +828,9 @@ const hubEntry = {
   editUrl: null,
 };
 
-// ---------------------------------------------------------------------------
+//
 // Sidebar, generated metadata, raw markdown / LLM endpoints.
-// ---------------------------------------------------------------------------
+//
 const byId = {};
 for (const entry of [hubEntry, ...normalEntries, ...apiEntries, ...changelogEntries]) {
   const value = {

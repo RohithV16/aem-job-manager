@@ -25,7 +25,7 @@ import java.io.IOException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * F6.2: owns the per-request correlation lifecycle for the console API tree.
+ * Owns the per-request correlation lifecycle for the console API tree.
  *
  * <p>The servlets and Sling Models exporters cannot share a single {@code finally} by themselves:
  * a model has no exit hook after its exporter rendered, and the servlet base class has no response

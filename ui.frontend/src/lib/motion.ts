@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 /**
- * Motion grammar (F4.1) — one policy, the operating system's.
+ * Motion grammar — one policy, the operating system's.
  *
  * The console does not ask the operator to choose an animation level: an ops console should not
  * spend topbar space on a preference. `prefers-reduced-motion: reduce` turns decorative motion off
@@ -49,10 +49,10 @@ export function useMotionPreference(): { effective: MotionLevel; osReduce: boole
   return { effective: resolveEffectiveMotion(osReduce), osReduce };
 }
 
-/* ── runtime helpers (F4.3–F4.8) ──────────────────────────────────────────── */
+/* ── runtime helpers ──────────────────────────────────────────── */
 
 /**
- * The motion budget (F4.8). No state transition may declare a longer duration;
+ * The motion budget. No state transition may declare a longer duration;
  * the only exemptions are the three continuous affordance rhythms, which
  * describe an ongoing state rather than a change (`--ajm-t-spin`,
  * `--ajm-t-shimmer`, `--ajm-t-pulse`). `src/test/motion-budget.test.ts` enforces

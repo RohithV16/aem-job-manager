@@ -74,8 +74,10 @@ Open: https://author.example.com/apps/aem-job-manager/content/dashboard.html
 ## Setup: email, Slack, and Teams
 
 All notification settings live on the single **AEM Job Manager** OSGi configuration PID
-(`io.github.rohithv16.aem.jobmanager.config.JobManagerConfig`). `ui.config` is author-tier only and
-ships no `JobManagerConfig.cfg.json`; unset keys use the defaults below. The full key reference is
+(`io.github.rohithv16.aem.jobmanager.config.JobManagerConfig`). `ui.config` carries a shared `config`
+tree (repoinit, topic mapping and queue configuration for author **and** publish) plus `config.author`
+(the author-only logger configuration), and ships no `JobManagerConfig.cfg.json`; unset keys use the
+defaults below. The full key reference is
 [configuration.md](../getting-started/configuration.md#outbound-notifications).
 
 Copy this minimum configuration under `config.author` (or set the same keys in the Web Console):

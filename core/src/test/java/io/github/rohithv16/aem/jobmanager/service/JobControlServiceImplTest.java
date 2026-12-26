@@ -129,7 +129,7 @@ class JobControlServiceImplTest {
                 "the INTENT row is the one that must carry the correlation id");
         assertTrue(events.stream().allMatch(event ->
                         "corr-junit".equals(event.metadata().get("requestId"))),
-                "P6-02: no action audit row may be missing the request id");
+                "no action audit row may be missing the request id");
         assertTrue(events.stream().allMatch(event ->
                         "8f14e45f-ea2f-4c1b-9c1a-2b3c4d5e6f70"
                                 .equals(event.metadata().get("idempotencyKey"))),

@@ -3,7 +3,7 @@ import {
   MAX_PINS, isPinned, pinsStorageKey, readPins, removePin, togglePin, writePins,
 } from '../lib/pins';
 
-describe('pinned jobs storage (#10)', () => {
+describe('pinned jobs storage', () => {
   beforeEach(() => {
     window.localStorage.clear();
   });

@@ -17,7 +17,7 @@ const archive = kind === 'changelog-archive';
 <div class="ajm-title-block">
   <h1 id="_top">{route.entry.data.title}</h1>
   {showMeta && (
-    <div class="ajm-page-actions">
+    <div class="ajm-page-actions" data-pagefind-ignore>
       <div class="ajm-page-tags">
         {archive && <span class="ajm-tag mono">Archive</span>}
         {isApi && apiGroup && <span class="ajm-tag mono">API · {apiGroup}</span>}

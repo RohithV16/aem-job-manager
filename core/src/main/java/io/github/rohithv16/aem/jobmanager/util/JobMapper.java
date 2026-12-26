@@ -7,11 +7,11 @@ import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 import org.apache.sling.event.jobs.Job;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,6 +31,15 @@ public final class JobMapper {
     public static final int MAX_PROPERTIES = 200;
     private static final int MAX_PHASES = 40;
     public static final int MAX_PROPERTY_LENGTH = 4000;
+
+    /**
+     * A single free-text line is bounded before the redaction regexes run: an unbounded hostile
+     * result message must not make the regex passes or their allocations linear in attacker input.
+     */
+    private static final int MAX_REDACT_LINE_LENGTH = 8 * 1024;
+    private static final String REDACT_LINE_TRUNCATED = "…[truncated]";
+    /** Hard cap on array/collection/map elements before any boxing or JSON serialisation. */
+    private static final int MAX_CONTAINER_ITEMS = 1024;
     private static final String REDACTED_LOWER = "[redacted]";
 
     private JobMapper() {
@@ -107,7 +116,7 @@ public final class JobMapper {
     }
 
     /**
-     * F5.6 annotations that describe a job but never change what may be done to it.
+     * Annotations that describe a job but never change what may be done to it.
      *
      * @param site      owning site from the ownership registry, or null when nothing claims it
      * @param slaMinutes the owner's SLA; 0 disables the breached flag
@@ -356,7 +365,7 @@ public final class JobMapper {
     /**
      * Replaces the value of every property whose <em>name</em> is sensitive; the name survives.
      *
-     * <p>Two rules apply together: the configured glob patterns (Phase 9), and the built-in
+     * <p>Two rules apply together: the configured glob patterns, and the built-in
      * sensitive-name denylist, which is the floor. An operator who configures patterns adds to the
      * floor and cannot switch it off - a typo in the list must not start printing tokens.</p>
      *
@@ -379,31 +388,71 @@ public final class JobMapper {
 
     /** Scrubs inline credentials from a property value without changing its primitive type. */
     private static Object scrubValue(Object value, List<java.util.regex.Pattern> patterns) {
+        return scrubValue(value, patterns, 0);
+    }
+
+    /**
+     * Bounded variant used inside quarantine sanitisation. {@code remainingBytes <= 0} means the
+     * budget is enforced by the caller's outer loop, not here; otherwise nested containers stop as
+     * soon as their serialized UTF-8 cost exceeds the budget.
+     */
+    private static Object scrubValue(Object value, List<java.util.regex.Pattern> patterns,
+                                     int remainingBytes) {
         if (value instanceof String string) {
             return redactText(string);
         }
         if (value instanceof Map<?, ?> map) {
             Map<Object, Object> copy = new LinkedHashMap<>();
+            int bytes = 2;
+            int index = 0;
             for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (index++ >= MAX_CONTAINER_ITEMS) {
+                    break;
+                }
                 Object nested = entry.getValue();
-                copy.put(entry.getKey(),
-                        entry.getKey() instanceof String key && redactName(key, patterns)
-                                ? REDACTED : scrubValue(nested, patterns));
+                Object scrubbed = entry.getKey() instanceof String key && redactName(key, patterns)
+                        ? REDACTED : scrubValue(nested, patterns, remainingBytes);
+                int cost = budgetSize(entry.getKey()) + 1 + budgetSize(scrubbed)
+                        + (copy.isEmpty() ? 0 : 1);
+                if (remainingBytes > 0 && bytes + cost > remainingBytes) {
+                    break;
+                }
+                copy.put(entry.getKey(), scrubbed);
+                bytes += cost;
             }
             return copy;
         }
         if (value instanceof java.util.Collection<?> collection) {
-            List<Object> copy = new ArrayList<>(collection.size());
+            List<Object> copy = new ArrayList<>(Math.min(collection.size(), 64));
+            int bytes = 2;
+            int index = 0;
             for (Object item : collection) {
-                copy.add(scrubValue(item, patterns));
+                if (index++ >= MAX_CONTAINER_ITEMS) {
+                    break;
+                }
+                Object scrubbed = scrubValue(item, patterns, remainingBytes);
+                int cost = budgetSize(scrubbed) + (copy.isEmpty() ? 0 : 1);
+                if (remainingBytes > 0 && bytes + cost > remainingBytes) {
+                    break;
+                }
+                copy.add(scrubbed);
+                bytes += cost;
             }
             return copy;
         }
         if (value != null && value.getClass().isArray()) {
-            int length = java.lang.reflect.Array.getLength(value);
-            List<Object> copy = new ArrayList<>(length);
+            int length = Math.min(java.lang.reflect.Array.getLength(value), MAX_CONTAINER_ITEMS);
+            List<Object> copy = new ArrayList<>(Math.min(length, 64));
+            int bytes = 2;
             for (int index = 0; index < length; index++) {
-                copy.add(scrubValue(java.lang.reflect.Array.get(value, index), patterns));
+                Object scrubbed = scrubValue(java.lang.reflect.Array.get(value, index),
+                        patterns, remainingBytes);
+                int cost = budgetSize(scrubbed) + (copy.isEmpty() ? 0 : 1);
+                if (remainingBytes > 0 && bytes + cost > remainingBytes) {
+                    break;
+                }
+                copy.add(scrubbed);
+                bytes += cost;
             }
             return copy;
         }
@@ -473,7 +522,9 @@ public final class JobMapper {
     private static void addSanitizedEntry(String name, Object value, int maxBytes,
             List<java.util.regex.Pattern> patterns, Map<String, Object> values, Budget budget) {
         SanitizeEntry entry = sanitizeEntry(name, value, patterns);
-        int size = name.length() + entry.raw().length();
+        // The quarantine budget is measured in UTF-8 bytes, not UTF-16 chars, so multibyte
+        // payloads cannot exceed it by up to 4x.
+        int size = utf8Bytes(name) + utf8Bytes(entry.raw());
         if (values.size() >= MAX_PROPERTIES || budget.bytes + size > maxBytes) {
             budget.omitted = true;
         } else {
@@ -541,95 +592,174 @@ public final class JobMapper {
     private static void addTypedEntry(String name, Object value, int maxBytes,
             List<java.util.regex.Pattern> patterns, Map<String, Object> values,
             Map<String, String> types, Budget budget) {
-        StoredValue stored = storedValue(value, redactName(name, patterns), patterns);
-        int size = name.length() + stored.raw().length();
-        if (values.size() >= MAX_PROPERTIES || budget.bytes + size > maxBytes) {
+        int remaining = Math.max(0, maxBytes - budget.bytes - utf8Bytes(name));
+        StoredValue stored = storedValue(value, redactName(name, patterns), patterns, remaining);
+        int size = utf8Bytes(name) + stored.bytes();
+        // A string shortened by limit is still useful and is kept with omitted=true; a nested
+        // container truncated by the byte budget is dropped rather than stored half-empty.
+        boolean truncatedContainer = stored.truncated() && !(stored.value() instanceof String);
+        if (values.size() >= MAX_PROPERTIES || budget.bytes + size > maxBytes
+                || truncatedContainer) {
             budget.omitted = true;
         } else {
-            if (stored.truncated()) {
-                budget.omitted = true;
-            }
             values.put(name, stored.value());
             if (stored.type() != null) {
                 types.put(name, stored.type());
             }
             budget.bytes += size;
+            if (stored.truncated()) {
+                budget.omitted = true;
+            }
         }
     }
 
     private static StoredValue storedValue(Object value, boolean sensitive,
-                                           List<java.util.regex.Pattern> patterns) {
+            List<java.util.regex.Pattern> patterns, int remainingBytes) {
         if (sensitive) {
-            return new StoredValue(REDACTED, null, REDACTED, false);
+            return new StoredValue(REDACTED, null, REDACTED, false, utf8Bytes(REDACTED));
         }
         if (value instanceof String string) {
             String scrubbed = redactText(string);
             String stored = limit(scrubbed);
-            return new StoredValue(stored, null, scrubbed, stored.length() < scrubbed.length());
+            return new StoredValue(stored, null, scrubbed,
+                    stored.length() < scrubbed.length(), utf8Bytes(scrubbed));
         }
         if (value instanceof Number number) {
+            String raw = String.valueOf(number);
             return new StoredValue(number, "number:" + number.getClass().getName(),
-                    String.valueOf(number), false);
+                    raw, false, utf8Bytes(raw));
         }
-        if (value instanceof Boolean) {
-            return new StoredValue(value, null, String.valueOf(value), false);
+        if (value instanceof Boolean bool) {
+            String raw = String.valueOf(bool);
+            return new StoredValue(bool, null, raw, false, utf8Bytes(raw));
         }
         if (value instanceof Character character) {
-            return new StoredValue(redactText(String.valueOf(character)), null,
-                    String.valueOf(character), false);
+            String rendered = redactText(String.valueOf(character));
+            return new StoredValue(rendered, null, String.valueOf(character), false,
+                    utf8Bytes(rendered));
         }
         if (value instanceof java.util.Date date) {
             String iso = iso(date.toInstant());
-            return new StoredValue(iso, "date", iso, false);
+            return new StoredValue(iso, "date", iso, false, utf8Bytes(iso));
         }
         if (value instanceof java.util.Calendar calendar) {
             String iso = iso(calendar.toInstant());
-            return new StoredValue(iso, "calendar", iso, false);
+            return new StoredValue(iso, "calendar", iso, false, utf8Bytes(iso));
         }
         if (value.getClass().isArray()) {
-            return storedArray(value, patterns);
+            return storedArray(value, patterns, remainingBytes);
         }
         if (value instanceof java.util.Collection<?> collection) {
-            return storedCollection(value, collection, patterns);
+            return storedCollection(collection, patterns, remainingBytes);
         }
         if (value instanceof Map<?, ?> map) {
-            Object scrubbed = scrubValue(map, patterns);
-            return new StoredValue(scrubbed, null, budgetSize(scrubbed), false);
+            return storedMap(map, patterns, remainingBytes);
         }
-        String rendered = redactText(format(value));
-        return new StoredValue(rendered, null, rendered, rendered.length() < format(value).length());
+        String raw = format(value);
+        String rendered = redactText(raw);
+        return new StoredValue(rendered, null, rendered,
+                rendered.length() < raw.length(), utf8Bytes(rendered));
     }
 
-    private static StoredValue storedArray(Object value, List<java.util.regex.Pattern> patterns) {
+    /**
+     * Streams an array into a bounded list. Both the element count and the serialized UTF-8 byte
+     * budget are enforced while iterating, so a large primitive array is never fully boxed or
+     * serialised before the cap applies.
+     */
+    private static StoredValue storedArray(Object value, List<java.util.regex.Pattern> patterns,
+            int remainingBytes) {
         int length = java.lang.reflect.Array.getLength(value);
-        List<Object> items = new ArrayList<>(length);
-        boolean truncated = false;
-        for (int index = 0; index < length; index++) {
+        int capped = Math.min(length, MAX_CONTAINER_ITEMS);
+        List<Object> items = new ArrayList<>(Math.min(capped, 64));
+        boolean truncated = capped < length;
+        int bytes = 2; // []
+        for (int index = 0; index < capped; index++) {
             SanitizedItem item = sanitizeArrayItem(java.lang.reflect.Array.get(value, index),
                     patterns);
+            if (item.value() instanceof String text && text.endsWith(REDACT_LINE_TRUNCATED)) {
+                truncated = true;
+                break;
+            }
+            int cost = budgetSize(item.value()) + (items.isEmpty() ? 0 : 1);
+            if (bytes + cost > remainingBytes) {
+                truncated = true;
+                break;
+            }
             items.add(item.value());
+            bytes += cost;
             truncated = truncated || item.truncated();
         }
         return new StoredValue(items, "array:" + value.getClass().getComponentType().getName(),
-                budgetSize(items), truncated);
+                Integer.toString(bytes), truncated, bytes);
     }
 
-    private static StoredValue storedCollection(Object value,
-            java.util.Collection<?> collection, List<java.util.regex.Pattern> patterns) {
-        List<Object> items = new ArrayList<>(collection.size());
-        for (Object item : collection) {
-            items.add(sanitizeCollectionItem(item, patterns));
+            /** Same incremental budget as {@link #storedArray}, for arbitrary collections. */
+    private static StoredValue storedCollection(java.util.Collection<?> collection,
+            List<java.util.regex.Pattern> patterns, int remainingBytes) {
+        List<Object> items = new ArrayList<>(Math.min(collection.size(), 64));
+        boolean truncated = collection.size() > MAX_CONTAINER_ITEMS;
+        int bytes = 2; // []
+        int index = 0;
+        for (Object element : collection) {
+            if (index++ >= MAX_CONTAINER_ITEMS) {
+                truncated = true;
+                break;
         }
-        return new StoredValue(items, "list", budgetSize(items), false);
+            Object item = sanitizeCollectionItem(element, patterns);
+            if (item instanceof String text && text.endsWith(REDACT_LINE_TRUNCATED)) {
+                truncated = true;
+                break;
+            }
+            int cost = budgetSize(item) + (items.isEmpty() ? 0 : 1);
+            if (bytes + cost > remainingBytes) {
+                truncated = true;
+                break;
+            }
+            items.add(item);
+            bytes += cost;
+        }
+        return new StoredValue(items, "list", Integer.toString(bytes), truncated, bytes);
     }
 
-    /** Full serialized cost of a nested value, not the display-truncated {@link #format} text. */
-    private static String budgetSize(Object value) {
+            /** Scrubs and serialises a nested map under the incremental byte budget. */
+    private static StoredValue storedMap(Map<?, ?> map, List<java.util.regex.Pattern> patterns,
+            int remainingBytes) {
+        Map<Object, Object> copy = new LinkedHashMap<>();
+        boolean truncated = map.size() > MAX_CONTAINER_ITEMS;
+        int bytes = 2; // {}
+        int index = 0;
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (index++ >= MAX_CONTAINER_ITEMS) {
+                truncated = true;
+                break;
+            }
+            Object key = entry.getKey();
+            Object nested = entry.getValue();
+            Object scrubbed = key instanceof String text && redactName(text, patterns)
+                    ? REDACTED : scrubValue(nested, patterns, remainingBytes);
+            int cost = budgetSize(key) + 1 + budgetSize(scrubbed)
+                    + (copy.isEmpty() ? 0 : 1);
+            if (bytes + cost > remainingBytes) {
+                truncated = true;
+                break;
+            }
+            copy.put(key, scrubbed);
+            bytes += cost;
+        }
+        return new StoredValue(copy, null, Integer.toString(bytes), truncated, bytes);
+    }
+
+        /** UTF-8 serialized cost of one value, used for the incremental budget. */
+    private static int budgetSize(Object value) {
         try {
-            return Json.MAPPER.writeValueAsString(value);
+            return utf8Bytes(Json.MAPPER.writeValueAsString(value));
         } catch (Exception exception) {
-            return String.valueOf(value);
+            return utf8Bytes(String.valueOf(value));
         }
+    }
+
+    private static int utf8Bytes(String value) {
+        return value == null ? 0 : value.getBytes(StandardCharsets.UTF_8).length;
     }
 
     private static SanitizedItem sanitizeArrayItem(Object item,
@@ -643,11 +773,11 @@ public final class JobMapper {
             }
             case Character character ->
                     new SanitizedItem(redactText(String.valueOf(character)), false);
-            case Map<?, ?> ignored -> new SanitizedItem(scrubValue(item, patterns), false);
+            case Map<?, ?> ignored -> new SanitizedItem(scrubValue(item, patterns, 0), false);
             case java.util.Collection<?> ignored ->
-                    new SanitizedItem(scrubValue(item, patterns), false);
+                    new SanitizedItem(scrubValue(item, patterns, 0), false);
             default -> item != null && item.getClass().isArray()
-                    ? new SanitizedItem(scrubValue(item, patterns), false)
+                    ? new SanitizedItem(scrubValue(item, patterns, 0), false)
                     : new SanitizedItem(item, false);
         };
     }
@@ -658,14 +788,15 @@ public final class JobMapper {
             case null -> null;
             case String text -> redactText(text);
             case Character character -> redactText(String.valueOf(character));
-            case Map<?, ?> ignored -> scrubValue(item, patterns);
-            case java.util.Collection<?> ignored -> scrubValue(item, patterns);
+            case Map<?, ?> ignored -> scrubValue(item, patterns, 0);
+            case java.util.Collection<?> ignored -> scrubValue(item, patterns, 0);
             default -> item != null && item.getClass().isArray()
-                    ? scrubValue(item, patterns) : item;
+                    ? scrubValue(item, patterns, 0) : item;
         };
     }
 
-    private record StoredValue(Object value, String type, String raw, boolean truncated) {
+    private record StoredValue(Object value, String type, String raw, boolean truncated,
+                               int bytes) {
     }
 
     private record SanitizedItem(Object value, boolean truncated) {
@@ -739,14 +870,20 @@ public final class JobMapper {
         if (value == null || value.isEmpty()) {
             return value;
         }
+        // Bound the line before the regex passes: a hostile multi-megabyte message must not make
+        // regex scanning or StringBuilder growth unbounded.
+        String input = value;
+        if (input.length() > MAX_REDACT_LINE_LENGTH) {
+            input = input.substring(0, MAX_REDACT_LINE_LENGTH) + REDACT_LINE_TRUNCATED;
+        }
         // Every rule needs one of these key words or an auth scheme word. Most result messages and
-        // property values hit none of them, so skip the three regex passes entirely.
-        String lower = value.toLowerCase(Locale.ROOT);
-        if (!mayContainSecret(lower)) {
-            return value;
+        // property values hit none of them, so skip the three regex passes without allocating a
+            // lowercased copy of the text.
+        if (!mayContainSecret(input)) {
+            return input;
         }
         // JSON/quoted keys first, so a quoted value with spaces is replaced as one credential.
-        String text = replaceJsonSecrets(value);
+        String text = replaceJsonSecrets(input);
         // Authorization headers before the generic rule: otherwise the rule consumes the scheme
         // word ("Bearer"/"Basic") and leaves the actual credential in place.
         text = replaceAuthHeaders(text);
@@ -755,14 +892,23 @@ public final class JobMapper {
         return replaceAssignments(text);
     }
 
-    private static boolean mayContainSecret(String lower) {
-        return lower.contains("password") || lower.contains("passwd") || lower.contains("pwd")
-                || lower.contains("passphrase") || lower.contains("passcode")
-                || lower.contains("secret") || lower.contains("token") || lower.contains("key")
-                || lower.contains("auth") || lower.contains("credential")
-                || lower.contains("cookie") || lower.contains("session")
-                || lower.contains("dsn") || lower.contains("connection")
-                || lower.contains("bearer");
+    private static final String[] SECRET_HINTS = {
+            "password", "passwd", "pwd", "passphrase", "passcode", "secret", "token", "key",
+            "auth", "credential", "cookie", "session", "dsn", "connection", "bearer"
+    };
+
+        /** Case-insensitive substring check with no lowercased allocation. */
+    private static boolean mayContainSecret(String value) {
+        for (String hint : SECRET_HINTS) {
+            int length = hint.length();
+            int limit = value.length() - length;
+            for (int index = 0; index <= limit; index++) {
+                if (value.regionMatches(true, index, hint, 0, length)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static String replaceJsonSecrets(String input) {
@@ -851,10 +997,37 @@ public final class JobMapper {
             return iso(date.toInstant());
         }
         if (value.getClass().isArray()) {
-            String rendered = Arrays.deepToString(new Object[]{ value });
-            return limit(rendered.substring(1, rendered.length() - 1));
+            // Stream the array into the display bound instead of allocating a full deepToString
+            // copy of a potentially huge property first.
+            StringBuilder out = new StringBuilder(128);
+            appendArray(out, value, 0);
+            return out.toString();
         }
         return limit(String.valueOf(value));
+    }
+
+    private static void appendArray(StringBuilder out, Object array, int depth) {
+        int length = java.lang.reflect.Array.getLength(array);
+        out.append('[');
+        for (int index = 0; index < length && out.length() < MAX_PROPERTY_LENGTH; index++) {
+            if (index > 0) {
+                out.append(", ");
+            }
+            Object item = java.lang.reflect.Array.get(array, index);
+            if (item != null && item.getClass().isArray() && depth < 16) {
+                appendArray(out, item, depth + 1);
+            } else if (item != null && item.getClass().isArray()) {
+                out.append("[...]");
+            } else {
+                out.append(item);
+            }
+        }
+        if (out.length() >= MAX_PROPERTY_LENGTH) {
+            out.setLength(MAX_PROPERTY_LENGTH);
+            out.append('…');
+            return;
+        }
+        out.append(']');
     }
 
     private static String limit(String value) {

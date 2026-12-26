@@ -11,7 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F1.1: GIVEN_UP / DROPPED are raw-state filters, not aliases for the FAILED bucket.
+ * GIVEN_UP / DROPPED are raw-state filters, not aliases for the FAILED bucket.
  */
 class ApiParamsTest {
 

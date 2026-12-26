@@ -12,13 +12,22 @@ import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
+import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
+import io.github.rohithv16.aem.jobmanager.util.Json;
+import org.apache.sling.api.resource.PersistenceException;
+import org.apache.sling.api.resource.Resource;
+import org.apache.sling.api.resource.ResourceResolver;
+import org.apache.sling.api.resource.ResourceResolverFactory;
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobManager;
+import org.apache.sling.settings.SlingSettingsService;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
+import org.osgi.service.component.annotations.ReferenceCardinality;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -66,29 +75,26 @@ public class JobControlServiceImpl implements JobControlService {
 
     /** Outcomes where our call took effect (or was accepted) and the job is accounted for. */
     private static final Set<String> APPLIED = Set.of(
-            "STOPPED", "STOP_REQUESTED", "CANCELLED_OTHER", "RETRIED", "REMOVED", "REQUEUED",
+            "STOPPED", "CANCELLED_OTHER", "RETRIED", "REMOVED", "REQUEUED",
             "ALREADY_REQUEUED",
-            // C1: an item that an interrupted earlier attempt of the same request already applied.
+            // an item that an interrupted earlier attempt of the same request already applied.
             // It is a success for the retry (nothing was executed twice), not a skip.
             "ALREADY_APPLIED");
-    /** Outcomes where nothing was mutated: refused before the write, or nothing left to act on. */
+    /**
+     * STOP_REQUESTED is deliberately NOT in APPLIED: Sling's stopJobById is local to one JVM and
+     * cooperative, so an unacknowledged stop has not been proven and an idempotency marker must
+     * not block a retry. It still carries pending=true for HTTP 202 and cooperative messaging.
+     */
     private static final Set<String> SKIPPED = Set.of(
             OUTCOME_NOT_FOUND, "VANISHED", OUTCOME_FORBIDDEN, "CONFLICT");
     /** How long a stop is observed before the outcome is downgraded to STOP_REQUESTED. */
     static final long STOP_OBSERVE_MS = 500L;
     private static final long STOP_POLL_MS = 25L;
+    /** How long a crashed requeue claim stays before it can be reclaimed by another pod. */
+    private static final long REQUEUE_CLAIM_STALE_MS = 120_000L;
 
     private static final Pattern REQUEST_ID = Pattern.compile(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
-
-    /** Striped locks that serialize the requeue duplicate check and clone creation. */
-    private static final Object[] REQUEUE_LOCKS = new Object[64];
-
-    static {
-        for (int index = 0; index < REQUEUE_LOCKS.length; index++) {
-            REQUEUE_LOCKS[index] = new Object();
-        }
-    }
 
     @Reference
     private JobManager jobManager;
@@ -114,6 +120,14 @@ public class JobControlServiceImpl implements JobControlService {
     /** Optional so the executor still works in a unit test that does not model elevation. */
     @Reference
     private ElevationService elevation;
+
+    /** Used for the cluster-wide requeue claim under {@link AemRepositoryPaths#REQUESTS_PATH}. */
+    @Reference
+    private ResourceResolverFactory resolverFactory;
+
+    /** Used to detect a STOP aimed at a job pinned to another cluster instance. */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
+    private SlingSettingsService slingSettings;
 
     // --- plan -----------------------------------------------------------------------------------
 
@@ -182,14 +196,32 @@ public class JobControlServiceImpl implements JobControlService {
         String fingerprint = fingerprint(action, jobIds, reason, context.actor(), capabilities);
         // Items an earlier, interrupted attempt of this same request already applied. A stale claim
         // is re-claimed in place and carries these markers, so a retry never re-executes a stop or
-        // a requeue that already happened (C1).
+        // a requeue that already happened. The JCR store combines claim + applied read in one
+        // resolver session; the interface methods remain the fallback for other implementations.
         Set<String> alreadyApplied = Set.of();
+        String owner = null;
         if (requestId != null) {
+            if (requestStore instanceof ActionRequestStoreImpl impl) {
+                ActionRequestStoreImpl.ClaimAttempt attempt;
+                try {
+                    attempt = impl.claimAndReadApplied(requestId, fingerprint, action.name(),
+                            context.actor(), jobIds.size());
+                } catch (RuntimeException exception) {
+                    LOG.warn("Action request store unavailable for {}", requestId, exception);
+                    throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                            "The request could not be recorded, so the action was not executed.");
+                }
+                if (!attempt.claimed()) {
+                    return replayOrRefuse(requestId, fingerprint);
+                }
+                owner = attempt.owner();
+                alreadyApplied = attempt.applied();
+            } else {
             ActionRequestStore.Entry prior = requestStore.find(requestId);
             boolean claimed;
             try {
-                claimed = requestStore.claim(requestId, fingerprint, action.name(), context.actor(),
-                        jobIds.size());
+                    claimed = requestStore.claim(requestId, fingerprint, action.name(),
+                            context.actor(), jobIds.size());
             } catch (RuntimeException exception) {
                 // Fail closed: without the claim we cannot prove we have not already run this batch.
                 LOG.warn("Action request store unavailable for {}", requestId, exception);
@@ -217,10 +249,11 @@ public class JobControlServiceImpl implements JobControlService {
                         "The request progress could not be read, so the action was not executed.");
             }
         }
-        JobDtos.ActionResponse response = apply(
-                new ApplySpec(action, jobIds, reason, requestId, alreadyApplied),
+        }
+        ApplyResult result = apply(
+                new ApplySpec(action, jobIds, reason, requestId, owner, alreadyApplied),
                 capabilities, context);
-        if (requestId != null && !requestStore.complete(requestId, response)) {
+        if (requestId != null && !result.completed() && !requestStore.complete(requestId, result.response())) {
             // The batch was applied but its result was not stored. Reporting success would leave an
             // IN_PROGRESS claim that is later reclaimed and replayed as if nothing had run, so the
             // claim is marked incomplete and the caller is told to retry. The claim and its per-job
@@ -231,7 +264,7 @@ public class JobControlServiceImpl implements JobControlService {
                     "The action was applied but its result could not be recorded. Retry with the "
                             + "same requestId: jobs that already ran will be skipped, not repeated.");
         }
-        return response;
+        return result.response();
     }
 
     private JobDtos.ActionResponse replayOrRefuse(String requestId, String fingerprint) {
@@ -263,26 +296,49 @@ public class JobControlServiceImpl implements JobControlService {
     }
 
     private record ApplySpec(JobActionPolicy.Action action, List<String> jobIds, String reason,
-                             String requestId, Set<String> alreadyApplied) {
+                             String requestId, String owner, Set<String> alreadyApplied) {
     }
 
-    private JobDtos.ActionResponse apply(ApplySpec spec, JobDtos.Capabilities capabilities,
+    /** An applied response plus whether its applied marker and result were already committed. */
+    private record ApplyResult(JobDtos.ActionResponse response, boolean completed) {
+    }
+
+    private ApplyResult apply(ApplySpec spec, JobDtos.Capabilities capabilities,
                                          AuditContext context) {
-        // STOP is a request, not a transition: issue it, then observe the single job.
+        // STOP is a request, not a transition: issue it, then observe the single job. Its markers
+        // are written by recordStopMarkers only for actually observed outcomes, so a single commit
+            // with the response is not applicable here.
         if (spec.action() == JobActionPolicy.Action.STOP) {
-            return summarize(stopBatch(spec.jobIds(), spec.reason(), capabilities, context,
-                    spec.requestId(), spec.alreadyApplied()));
+            return new ApplyResult(summarize(stopBatch(spec.jobIds(), spec.reason(), capabilities,
+                    context, spec.requestId(), spec.alreadyApplied())), false);
         }
         String jobId = spec.jobIds().get(0);
+        JobDtos.ActionOutcome outcome;
         if (spec.alreadyApplied().contains(jobId)) {
-            return summarize(List.of(alreadyAppliedOutcome(spec.action(), jobId, spec.reason(), context)));
+            outcome = alreadyAppliedOutcome(spec.action(), jobId, spec.reason(), context);
+        } else {
+            outcome = executeOne(spec.action(), jobId, spec.reason(), capabilities,
+                    context);
         }
-        JobDtos.ActionOutcome outcome = executeOne(spec.action(), jobId, spec.reason(), capabilities,
-                context);
+        JobDtos.ActionResponse response = summarize(List.of(outcome));
         if (spec.requestId() != null && APPLIED.contains(outcome.outcome())) {
+            // Single-job actions collapse markApplied + complete into one commit so a crash can
+                // never leave the mutation applied with no durable marker.
+            if (spec.owner() != null && requestStore instanceof ActionRequestStoreImpl impl) {
+                if (impl.completeWithMarker(spec.requestId(), spec.owner(), jobId, response)) {
+                    return new ApplyResult(response, true);
+                }
+                // Either the commit failed or our claim was stolen: do not fall back to separate
+                // markApplied/complete writes that could append markers to the winner's claim.
+                requestStore.markIncomplete(spec.requestId());
+                throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                        "The action was applied but its progress could not be recorded, so the "
+                                + "same requestId will not be replayed. Check the job state before "
+                                + "applying the action again with a new requestId.");
+            }
             recordAppliedOrFail(spec.requestId(), jobId);
         }
-        return summarize(List.of(outcome));
+        return new ApplyResult(response, false);
     }
 
     /** The tally + message for a finished action. */
@@ -302,9 +358,23 @@ public class JobControlServiceImpl implements JobControlService {
             pending |= result.pending();
         }
         boolean success = applied == results.size();
-        String message = success
-                ? successMessage(applied, results, pending)
-                : partialMessage(applied, results.size(), skipped, failed);
+        String message;
+        if (success) {
+            message = successMessage(applied, results, pending);
+        } else if (pending && applied == 0) {
+            long count = countPending(results);
+            // Surface a remote-instance stop warning instead of hiding it behind a generic
+                    // "still pending" sentence.
+            String detail = results.stream().map(JobDtos.ActionOutcome::message)
+                    .filter(text -> text != null && text.contains("assigned to instance"))
+                    .findFirst().orElse(null);
+            message = detail != null ? detail
+                    : count + " stop request" + plural(count) + " still pending; the consumer "
+                            + "has not acknowledged it yet. Retry with a new requestId if the job is "
+                            + "still active.";
+        } else {
+            message = partialMessage(applied, results.size(), skipped, failed);
+        }
         return new JobDtos.ActionResponse(List.copyOf(results), success, message,
                 new JobDtos.ActionSummary(applied, skipped, failed), false);
     }
@@ -399,6 +469,9 @@ public class JobControlServiceImpl implements JobControlService {
      */
     private Prepared prepare(JobActionPolicy.Action action, String jobId, String reason,
                              JobDtos.Capabilities capabilities, AuditContext context, long started) {
+        if (!JobIds.isValid(jobId)) {
+            throw new ApiException(400, "INVALID_JOB_ID", "The job id is not valid.");
+        }
         // Ids go stale the instant a list renders: re-resolve, never trust the cached row.
         Job job = jobManager.getJobById(jobId);
         if (job == null) {
@@ -472,8 +545,14 @@ public class JobControlServiceImpl implements JobControlService {
                     if (prepared.outcome() != null) {
                         results.set(index, prepared.outcome());
                     } else {
+                        JobDtos.ActionOutcome remote = stopOnOtherInstance(prepared.job(), reason,
+                                context, started);
+                        if (remote != null) {
+                            results.set(index, remote);
+                        } else {
                         jobManager.stopJobById(jobId);
                         pending.add(new PendingStop(index, prepared.job(), started));
+                        }
                     }
                 } catch (ApiException exception) {
                     throw exception;
@@ -587,11 +666,37 @@ public class JobControlServiceImpl implements JobControlService {
                 JobActionPolicy.OK, item.lastSeen(), false);
     }
 
+    /**
+     * Sling's {@code stopJobById} only signals the local JVM's {@code JobQueueImpl}. When the job
+     * is pinned to another cluster instance, calling it here would write a misleading {@code STOPPED}
+     * history row without ever setting the executing consumer's {@code isStopped} flag. Refuse
+     * to claim progress and audit the warning instead, leaving the stop retryable.
+     */
+    private JobDtos.ActionOutcome stopOnOtherInstance(Job job, String reason, AuditContext context,
+                                                      long started) {
+        String target = job.getTargetInstance();
+        String local = InstanceId.orNull(slingSettings);
+        if (target == null || local == null || target.equals(local)) {
+            return null;
+        }
+        String message = "This job is assigned to instance " + target
+                + ", but stop is local to this instance (" + local
+                + ") and cannot signal the consumer on another pod. Issue STOP on " + target
+                + "; cooperative cancellation requires the consumer to check isStopped().";
+        LOG.warn("STOP for {} was issued on {} but the job targets {}", job.getId(), local, target);
+        return finish("STOP", job.getId(), job, "STOP_REQUESTED", message, null, false, reason,
+                context, started, JobActionPolicy.OK, JobMapper.rawState(job), true,
+                Map.of("targetInstance", target, "localInstance", local,
+                        "stopScope", "LOCAL_ONLY"));
+    }
+
     private JobDtos.ActionOutcome stopRequested(PendingStop item, String reason, AuditContext context) {
         return finish("STOP", item.job().getId(), item.job(), "STOP_REQUESTED",
                 "The stop request was accepted; the job is still " + item.lastSeen()
-                        + " and the consumer has not acknowledged it yet.", null, false, reason,
-                context, item.started(), JobActionPolicy.OK, item.lastSeen(), true);
+                        + " and the consumer has not acknowledged it yet. Stop is local to this "
+                        + "instance and cooperative: the consumer must check isStopped().",
+                null, false, reason, context, item.started(), JobActionPolicy.OK,
+                item.lastSeen(), true);
     }
 
     /** One issued stop awaiting an observed outcome. */
@@ -644,11 +749,25 @@ public class JobControlServiceImpl implements JobControlService {
     private record Prepared(Job job, JobDtos.ActionOutcome outcome) {
     }
 
+    /**
+     * Sling's {@code retryJobById} deletes the original job node before re-adding, so an add
+     * failure destroys the failed job's result message, progress log and properties. Creating a
+     * fresh job from the stripped payload preserves the original history; the RETRIES_EXHAUSTED
+     * policy check in {@link #prepare} still governs eligibility.
+     */
     private JobDtos.ActionOutcome retry(Job job, String reason, AuditContext context, long started) {
-        Job retried = jobManager.retryJobById(job.getId());
+        Job retried = null;
+        try {
+            retried = jobManager.createJob(job.getTopic())
+                    .properties(payloadProperties(job))
+                    .add();
+        } catch (RuntimeException exception) {
+            LOG.warn("Retry failed for {}", job.getId(), exception);
+        }
         if (retried == null) {
             return finish("RETRY", job.getId(), job, OUTCOME_ERROR,
-                    "The job manager did not accept the retry.", null, false, reason, context, started);
+                    "The job manager did not accept the retry; check the AEM error log.",
+                    null, false, reason, context, started);
         }
         return finish("RETRY", job.getId(), job, "RETRIED", "The job was queued for another attempt.",
                 retried.getId(), true, reason, context, started);
@@ -664,9 +783,10 @@ public class JobControlServiceImpl implements JobControlService {
     }
 
     /**
-     * F2.1: a requeue is a new job carrying lineage, never a copy of the old one's platform
-     * properties. The duplicate guard makes the operation idempotent: a second requeue of the same
-     * source returns the clone that already exists instead of creating a second one.
+     * A requeue is a new job carrying lineage, never a copy of the old one's platform
+     * properties. A cluster-wide JCR claim node (not a JVM-local lock) serializes the duplicate
+     * check plus clone creation across pods, and the clone carries a deterministic key derived
+     * from the source id so recovery never depends on a bounded scan.
      */
     private JobDtos.ActionOutcome requeue(Job job, String reason, AuditContext context, long started) {
         Map<String, Object> properties = payloadProperties(job);
@@ -674,22 +794,32 @@ public class JobControlServiceImpl implements JobControlService {
         if (rootJobId == null) {
             rootJobId = job.getId();
         }
+        String claimKey = AjmProperties.requeueClaimKey(job.getId());
         properties.put(JobLineage.REQUEUED_FROM, job.getId());
         properties.put(JobLineage.REQUEUED_BY, context.actor());
         properties.put(JobLineage.REQUEUED_AT, Instant.now().toString());
         properties.put(JobLineage.ROOT_JOB_ID, rootJobId);
-        // Check-then-create is a race: two concurrent requeues of the same job could both see no
-        // clone and each create one. Serialize the whole guard + create per source job id.
-        synchronized (requeueLock(job.getId())) {
+        properties.put(AjmProperties.KEY_REQUEUE_CLAIM, claimKey);
+
+        RequeueClaim claim = acquireRequeueClaim(job, claimKey);
+        try {
             Job existing;
             try {
                 existing = lineage == null ? null : lineage.cloneOfFresh(job);
             } catch (JobLineage.LookupIncompleteException exception) {
+                // Keep failing closed when the lineage scan hits its cap: the distributed claim is
+                // released in `finally` right after completion, so a later requeue would otherwise
+                // miss an existing clone and create a duplicate.
                 LOG.warn("Requeue duplicate guard could not finish for {}", job.getId(), exception);
                 return finish(ACTION_REQUEUE, job.getId(), job, OUTCOME_ERROR,
                         "The existing requeue could not be ruled out within the lineage scan "
                                 + "limit, so no new clone was created.", null, false, reason,
                         context, started);
+            }
+            if (claim != null && !claim.acquired() && existing == null) {
+                return finish(ACTION_REQUEUE, job.getId(), job, "CONFLICT",
+                        "A requeue of this job is already being applied on another instance; "
+                                + "retry once it completes.", null, false, reason, context, started);
             }
             if (existing != null) {
                 return finish(ACTION_REQUEUE, job.getId(), job, "ALREADY_REQUEUED",
@@ -708,25 +838,134 @@ public class JobControlServiceImpl implements JobControlService {
                     "A new job was created with the same properties.", created.getId(), true, reason,
                     context, started, JobActionPolicy.OK, null, false,
                     Map.of(KEY_ROOT_JOB_ID, rootJobId));
+        } finally {
+            releaseRequeueClaim(claim);
         }
     }
 
-    private static Object requeueLock(String jobId) {
-        int hash = jobId == null ? 0 : jobId.hashCode();
-        return REQUEUE_LOCKS[Math.floorMod(hash, REQUEUE_LOCKS.length)];
+    private record RequeueClaim(ResourceResolver resolver, String owner, String path,
+                                boolean acquired) {
     }
 
     /**
-     * The properties a clone may carry: never the platform's own bookkeeping, and never the
-     * lineage of the source (a clone of a clone roots at the original, it does not inherit the
-     * previous hop).
+     * Acquires the cluster-wide requeue claim for one source job. Node creation is the CAS; a
+     * crashed claim is reclaimed after {@link #REQUEUE_CLAIM_STALE_MS} with owner verification.
+     * Returns null only when no service resolver is wired (unit tests with an in-memory store).
+     */
+    private RequeueClaim acquireRequeueClaim(Job job, String claimKey) {
+        if (resolverFactory == null || settings == null) {
+            return null;
+        }
+        ResourceResolver resolver = ServiceResolvers.open(resolverFactory, settings.writeSubservice());
+        if (resolver == null) {
+            return null;
+        }
+        String path = AemRepositoryPaths.REQUESTS_PATH + "/" + claimKey;
+        String owner = ClaimService.newOwner();
+        try {
+            Resource existing = resolver.getResource(path);
+            if (existing != null) {
+                if (!ClaimService.isStale(existing.getValueMap(), REQUEUE_CLAIM_STALE_MS)) {
+                    return new RequeueClaim(resolver, null, path, false);
+                }
+                Map<String, Object> reclaim = new LinkedHashMap<>();
+                reclaim.put("status", "IN_PROGRESS");
+                reclaim.put("action", ACTION_REQUEUE);
+                reclaim.put("sourceJobId", job.getId());
+                reclaim.put("created", java.util.Date.from(Instant.now()));
+                boolean won = ClaimService.reclaim(resolver, path, existing, owner, reclaim);
+                return new RequeueClaim(resolver, won ? owner : null, path, won);
+            }
+            Resource parent = ensureRequestsFolder(resolver);
+            Map<String, Object> properties = new LinkedHashMap<>();
+            properties.put("jcr:primaryType", "nt:unstructured");
+            properties.put("status", "IN_PROGRESS");
+            properties.put("action", ACTION_REQUEUE);
+            properties.put("sourceJobId", job.getId());
+            properties.put("created", java.util.Date.from(Instant.now()));
+            boolean won = ClaimService.create(resolver, path, () -> parent, claimKey, properties, owner);
+            return new RequeueClaim(resolver, won ? owner : null, path, won);
+        } catch (PersistenceException exception) {
+            resolver.revert();
+            LOG.warn("Unable to acquire the requeue claim for {}", job.getId(), exception);
+            return new RequeueClaim(resolver, null, path, false);
+        } catch (RuntimeException exception) {
+            resolver.revert();
+            try {
+                resolver.close();
+            } catch (RuntimeException closeIgnored) {
+                LOG.debug("Unable to close the requeue claim resolver after failure", closeIgnored);
+            }
+            throw exception;
+        }
+    }
+
+    private static Resource ensureRequestsFolder(ResourceResolver resolver) throws PersistenceException {
+        Resource requests = resolver.getResource(AemRepositoryPaths.REQUESTS_PATH);
+        if (requests != null) {
+            return requests;
+        }
+        Resource varResource = resolver.getResource("/var");
+        Resource root = resolver.getResource(AemRepositoryPaths.JOB_MANAGER_VAR_ROOT);
+        if (root == null) {
+            if (varResource == null) {
+                throw new PersistenceException("/var does not exist");
+            }
+            root = resolver.create(varResource, "aem-job-manager",
+                    Map.of("jcr:primaryType", "sling:Folder"));
+        }
+        try {
+            return resolver.create(root, "requests", Map.of("jcr:primaryType", "sling:Folder"));
+        } catch (PersistenceException exception) {
+            ClaimService.refreshQuietly(resolver);
+            Resource created = resolver.getResource(AemRepositoryPaths.REQUESTS_PATH);
+            if (created != null) {
+                return created;
+            }
+            throw exception;
+        }
+    }
+
+    private static void releaseRequeueClaim(RequeueClaim claim) {
+        if (claim == null) {
+            return;
+        }
+        ResourceResolver resolver = claim.resolver();
+        try {
+            if (claim.acquired()) {
+                ClaimService.refreshQuietly(resolver);
+                Resource node = resolver.getResource(claim.path());
+                if (node != null && ClaimService.isOwnedBy(node.getValueMap(), claim.owner())) {
+                    resolver.delete(node);
+                    resolver.commit();
+                }
+            }
+        } catch (Exception exception) {
+            // Leave the claim to expire by its lease rather than risk deleting another pod's
+            // reclaimed node; the deterministic clone stamp still prevents duplicate clones.
+            LOG.debug("Unable to release requeue claim {}", claim.path(), exception);
+            try {
+                resolver.revert();
+            } catch (RuntimeException ignored) {
+        // Best effort.
+            }
+        } finally {
+            try {
+                resolver.close();
+            } catch (RuntimeException exception) {
+                LOG.debug("Unable to close the requeue claim resolver", exception);
+            }
+        }
+    }
+
+    /**
+     * The properties a derived job may carry: never the platform's own bookkeeping, and never any
+     * console-internal lineage or recovery stamp (a single registry shared with trigger/redrive).
      */
     private Map<String, Object> payloadProperties(Job job) {
         Map<String, Object> properties = new LinkedHashMap<>();
         for (String name : job.getPropertyNames()) {
-            if (name == null || name.startsWith("event.job.") || name.startsWith("slingevent:")
-                    || name.startsWith("sling:") || name.startsWith("jcr:") || name.startsWith("rep:")
-                    || name.startsWith("ajm:requeued") || JobLineage.ROOT_JOB_ID.equals(name)) {
+            if (AjmProperties.isPlatformKey(name)) {
                 continue;
             }
             Object value = job.getProperty(name);
@@ -763,7 +1002,7 @@ public class JobControlServiceImpl implements JobControlService {
         Map<String, String> metadata = new LinkedHashMap<>();
         metadata.put("reason", reason);
         metadata.put(KEY_POLICY_REASON, JobActionPolicy.OK);
-        // H3: a write made while a break-glass grant was live names that grant, so an auditor can
+        // A write made while a break-glass grant was live names that grant, so an auditor can
         // tell it from an ordinary write without correlating timestamps.
         withElevation(metadata, context.actor());
         withRequest(metadata, context);
@@ -882,8 +1121,17 @@ public class JobControlServiceImpl implements JobControlService {
         String scope = prefixes == null
                 ? "<unrestricted>"
                 : "scoped:" + String.join(",", new TreeSet<>(prefixes));
-        String canonical = action.name() + "|" + new TreeSet<>(jobIds) + "|" + reason
+        String canonical;
+        try {
+            // Canonical JSON, not an unescaped '|' join: a delimiter inside reason/actor/scope
+                    // must not be able to shift field boundaries and collide with a different request.
+            canonical = Json.MAPPER.writeValueAsString(List.of(action.name(),
+                    new TreeSet<>(jobIds), reason == null ? "" : reason,
+                    actor == null ? "" : actor, scope));
+        } catch (Exception exception) {
+            canonical = action.name() + "|" + new TreeSet<>(jobIds) + "|" + reason
                 + "|" + (actor == null ? "" : actor) + "|" + scope;
+        }
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(canonical.getBytes(StandardCharsets.UTF_8));
@@ -899,8 +1147,8 @@ public class JobControlServiceImpl implements JobControlService {
     }
 
     /**
-     * Every job mutation is single-job: the console offers bulk operations nowhere and the API
-     * refuses them, so an audit row can never stand for a batch of unrelated jobs.
+     * Every job mutation is single-job, and the id is validated before it can reach Sling's
+     * unescaped XPath lookup.
      */
     private static String requireSingleJob(JobDtos.ActionRequest request) {
         List<String> ids = request == null ? null : request.jobIds();
@@ -908,7 +1156,11 @@ public class JobControlServiceImpl implements JobControlService {
             throw new ApiException(400, "BULK_NOT_SUPPORTED",
                     "One job per action request; bulk actions are not supported.");
         }
-        return ids.get(0).trim();
+        String jobId = ids.get(0).trim();
+        if (!JobIds.isValid(jobId)) {
+            throw new ApiException(400, "INVALID_JOB_ID", "The job id is not valid.");
+    }
+        return jobId;
     }
 
     /**
@@ -948,7 +1200,7 @@ public class JobControlServiceImpl implements JobControlService {
     }
 
     /**
-     * P6-02: carries the request's correlation id (and the client idempotency key, when one was
+     * Carries the request's correlation id (and the client idempotency key, when one was
      * sent) into every action audit row. Reads already carried it through
      * {@code ApiSupport.recordAudit}; action rows are exactly the ones an operator correlates during an
      * incident, and they used to show no Request value at all.
@@ -963,7 +1215,7 @@ public class JobControlServiceImpl implements JobControlService {
         if (context.idempotencyKey() != null && !context.idempotencyKey().isBlank()) {
             metadata.putIfAbsent("idempotencyKey", context.idempotencyKey());
         }
-        // F7.5: authenticatedAs/effectiveUser/impersonator travel with the action row, so an
+        // AuthenticatedAs/effectiveUser/impersonator travel with the action row, so an
         // impersonated STOP is never filed against the impersonated user alone.
         if (context.identity() != null) {
             context.identity().forEach(metadata::putIfAbsent);

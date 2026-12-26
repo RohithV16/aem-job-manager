@@ -55,7 +55,7 @@ function renderAdmin(metaProp: Meta) {
   );
 }
 
-describe('the Admin notifications card (#11a)', () => {
+describe('the Admin notifications card', () => {
   it('shows transport states, switches, last outcome and per-instance counters without URLs', async () => {
     const relay = {
       enabled: true, slack: true, teams: false, email: false, emailDefault: true,
@@ -137,7 +137,7 @@ describe('the access attestation export', () => {
 });
 
 describe('admin tool link safety', () => {
-  it('only renders safe relative or http(s) links', async () => {
+  it('only renders safe same-origin links', async () => {
     renderAdmin(meta({
       topology: {
         profile: 'author', tier: 'author', mutableApps: false, selfServiceConfig: false,
@@ -146,13 +146,14 @@ describe('admin tool link safety', () => {
         links: {
           configMgr: { enabled: true, href: 'https://author.example.test/system/console' },
           osgiConsole: { enabled: true, href: 'javascript:alert(1)' },
-          crxDe: { enabled: true, href: '//evil.example.test/crx' },
+          crxDe: { enabled: true, href: '/\\evil.example.test/crx' },
           packageManager: { enabled: true, href: '/crx/packmgr/index.jsp' },
         },
       } as never,
     }));
-    expect(await screen.findByRole('link', { name: /Configuration Manager/ }))
-      .toHaveAttribute('href', 'https://author.example.test/system/console');
+    expect((await screen.findAllByText(/not available on this instance/)).length)
+      .toBeGreaterThanOrEqual(1);
+    expect(screen.queryByRole('link', { name: /Configuration Manager/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /OSGi Console/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /CRX DE/ })).toBeNull();
     expect(screen.getByRole('link', { name: /Package Manager/ }))

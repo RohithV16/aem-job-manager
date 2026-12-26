@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Finds the clone a job produced (F2.1), for the duplicate guard and the reverse link.
+ * Finds the clone a job produced, for the duplicate guard and the reverse link.
  *
  * <p>{@link JobManager#getJob(String, Map)} is the intended API and is tried first, but its
  * template filter does not reliably match job properties whose name contains a namespace prefix on
@@ -76,21 +76,30 @@ public class JobLineageImpl implements JobLineage {
     }
 
     private Job resolveClone(Job job, boolean strict) {
+        String claimKey = AjmProperties.requeueClaimKey(job.getId());
+        // REQUEUED_FROM is kept for clones created before the deterministic stamp existed; the
+        // stamp is the exact lookup that stays conclusive on a busy topic where the
+                // bounded scan cannot prove absence. Both are tried before any scan on a write guard.
+        List<Map<String, Object>> filters = strict
+                ? List.of(Map.of(REQUEUED_FROM, job.getId()),
+                        Map.of(AjmProperties.KEY_REQUEUE_CLAIM, claimKey))
+                : List.of(Map.of(REQUEUED_FROM, job.getId()));
+        for (Map<String, Object> filter : filters) {
         try {
-            Job direct = jobManager.getJob(job.getTopic(),
-                    Map.of(REQUEUED_FROM, job.getId()));
+                Job direct = jobManager.getJob(job.getTopic(), filter);
             if (direct != null) {
                 return direct;
             }
         } catch (RuntimeException exception) {
             LOG.debug("getJob template lookup failed for {}", job.getId(), exception);
         }
+        }
         boolean capped = false;
         for (JobManager.QueryType type : List.of(JobManager.QueryType.ALL,
                 JobManager.QueryType.SUCCEEDED, JobManager.QueryType.ERROR,
                 JobManager.QueryType.STOPPED, JobManager.QueryType.GIVEN_UP,
                 JobManager.QueryType.DROPPED)) {
-            ScanMatch match = scan(type, job);
+            ScanMatch match = scan(type, job, claimKey);
             if (match.job() != null) {
                 return match.job();
             }
@@ -104,10 +113,18 @@ public class JobLineageImpl implements JobLineage {
         return null;
     }
 
+    private static boolean matchesClone(Job candidate, String sourceId, String claimKey) {
+        if (candidate == null || candidate.getId() == null) {
+            return false;
+        }
+        return sourceId.equals(String.valueOf(candidate.getProperty(REQUEUED_FROM)))
+                || claimKey.equals(String.valueOf(candidate.getProperty(AjmProperties.KEY_REQUEUE_CLAIM)));
+    }
+
     private record ScanMatch(Job job, boolean capped) {
     }
 
-    private ScanMatch scan(JobManager.QueryType type, Job job) {
+    private ScanMatch scan(JobManager.QueryType type, Job job, String claimKey) {
         try {
             Collection<Job> candidates = jobManager.findJobs(type, job.getTopic(), SCAN,
                     (Map<String, Object>[]) null);
@@ -120,10 +137,7 @@ public class JobLineageImpl implements JobLineage {
                         + "than the cap may not be found", job.getId(), SCAN, type);
             }
             for (Job candidate : candidates) {
-                if (candidate == null || candidate.getId() == null) {
-                    continue;
-                }
-                if (job.getId().equals(String.valueOf(candidate.getProperty(REQUEUED_FROM)))) {
+                if (matchesClone(candidate, job.getId(), claimKey)) {
                     return new ScanMatch(candidate, capped);
                 }
             }

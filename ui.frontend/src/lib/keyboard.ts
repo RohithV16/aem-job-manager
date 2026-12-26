@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 
 /**
- * Keyboard model (F3.4).
+ * Keyboard model.
  *
  * The table is a `role="table"` built from divs, so the browser implements no
  * row navigation for it. This module owns the two halves of that contract:

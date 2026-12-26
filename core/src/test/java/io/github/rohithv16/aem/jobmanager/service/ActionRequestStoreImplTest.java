@@ -28,7 +28,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * C1 + H1: the request store must fail loudly rather than pretend a result was stored, and it must
+ * +: the request store must fail loudly rather than pretend a result was stored, and it must
  * write the claim under {@code /var/aem-job-manager/requests} even when that folder is missing.
  */
 @SuppressWarnings("unchecked")

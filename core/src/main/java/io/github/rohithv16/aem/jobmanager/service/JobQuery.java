@@ -6,8 +6,8 @@ import java.util.Set;
 /**
  * Normalized list query. All fields are optional; the service applies configured defaults.
  *
- * <p>{@code cursor} is the opaque keyset token from the previous page (F2.3), never an offset;
- * {@code group}/{@code fingerprint} are F2.4's failure clustering selectors.</p>
+ * <p>{@code cursor} is the opaque keyset token from the previous page, never an offset;
+ * {@code group}/{@code fingerprint} are failure clustering selectors.</p>
  */
 public record JobQuery(String scope, Set<String> topics, Set<String> states, Set<String> rawStates,
                        String queue,

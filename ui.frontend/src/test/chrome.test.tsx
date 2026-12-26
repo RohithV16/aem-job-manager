@@ -27,7 +27,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('the sidebar rail (#1/#10/#13)', () => {
+describe('the sidebar rail', () => {
   const base = {
     meta: meta(),
     tab: 'jobs',
@@ -92,7 +92,7 @@ describe('the sidebar rail (#1/#10/#13)', () => {
   });
 });
 
-describe('the topbar views dropdown and time zone (#1/#5)', () => {
+describe('the topbar views dropdown and time zone', () => {
   const view: ViewDef = {
     id: 'needs-triage', name: 'Needs triage', description: 'Failures from the last 7 days',
     builtin: true, filters: defaultFilters,

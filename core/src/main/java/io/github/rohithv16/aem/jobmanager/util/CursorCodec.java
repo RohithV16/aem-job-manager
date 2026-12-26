@@ -6,17 +6,15 @@ import io.github.rohithv16.aem.jobmanager.service.JobQuery;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * Opaque keyset cursor for the job list (F2.3).
+ * Opaque keyset cursor for the job list.
  *
  * <p>Offset pagination shifts when the underlying window mutates: a job that appears while the
  * operator is on page 2 pushes every later row down, so the next page repeats a job and skips
@@ -33,7 +31,7 @@ import java.util.TreeMap;
  */
 public final class CursorCodec {
 
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     /** A cursor older than this is refused: the scan it pointed into has long been recycled. */
     static final long MAX_AGE_MS = 60 * 60 * 1000L;
 
@@ -109,19 +107,32 @@ public final class CursorCodec {
      * limit and the cursor itself are deliberately excluded.
      */
     public static String filterSignature(JobQuery query) {
-        List<String> parts = new ArrayList<>();
-        parts.add(query.scope());
-        parts.add(new TreeMap<>(unique(query.topics())).toString());
-        parts.add(new TreeMap<>(unique(query.states())).toString());
-        parts.add(new TreeMap<>(unique(query.rawStates())).toString());
-        parts.add(String.valueOf(query.queue()));
-        parts.add(query.search());
-        parts.add(String.valueOf(query.from()));
-        parts.add(String.valueOf(query.to()));
-        parts.add(String.valueOf(query.group()));
-        parts.add(String.valueOf(query.fingerprint()));
-        String canonical = String.join("|", parts);
-        return Integer.toHexString(canonical.hashCode()) + "-" + canonical.length();
+        // Canonical JSON (sorted map keys) escapes every delimiter, so no "|" or "," injection can
+        // make two different filters sign identically; SHA-256 avoids 32-bit hash collisions.
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("scope", query.scope());
+        canonical.put("topics", new TreeMap<>(unique(query.topics())));
+        canonical.put("states", new TreeMap<>(unique(query.states())));
+        canonical.put("rawStates", new TreeMap<>(unique(query.rawStates())));
+        canonical.put("queue", query.queue());
+        canonical.put("search", query.search());
+        canonical.put("from", query.from());
+        canonical.put("to", query.to());
+        canonical.put("group", query.group());
+        canonical.put("fingerprint", query.fingerprint());
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(Json.MAPPER.writeValueAsBytes(canonical));
+            StringBuilder hex = new StringBuilder(16);
+            for (int index = 0; index < 8; index++) {
+                int value = digest[index] & 0xff;
+                hex.append(Character.forDigit(value >>> 4, 16))
+                        .append(Character.forDigit(value & 0x0f, 16));
+            }
+            return hex.toString();
+        } catch (Exception exception) {
+            throw new IllegalStateException("Unable to sign the list cursor", exception);
+        }
     }
 
     private static Map<String, String> unique(Set<String> values) {

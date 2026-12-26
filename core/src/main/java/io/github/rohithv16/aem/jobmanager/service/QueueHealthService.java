@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * F6.4: the queue health board and its wait SLO.
+ * The queue health board and its wait SLO.
  *
  * <p><b>What the SLO measures.</b> {@code created → started}, per queue, over the jobs waiting
  * right now: for a queued job the wait so far, for an active job the wait it actually served
@@ -27,9 +27,9 @@ public interface QueueHealthService {
     public static final int MAX_QUEUES = 64;
     public static final int TOPICS_PER_QUEUE = 16;
     public static final int SAMPLE_PER_TOPIC = 50;
-    /** P6-08/P6-09: no share and no p95 below this many observations. */
+    /** No share and no p95 below this many observations. */
     public static final int MIN_SAMPLES = 20;
-    /** P6-20: an ETA beyond this horizon is clamped and flagged instead of printed absurdly. */
+    /** An ETA beyond this horizon is clamped and flagged instead of printed absurdly. */
     public static final long MAX_DRAIN_ETA_SECONDS = 30L * 24 * 3600;
 
     /** SLO outcome for a queue. {@code NO_DATA} is deliberately not a pass. */

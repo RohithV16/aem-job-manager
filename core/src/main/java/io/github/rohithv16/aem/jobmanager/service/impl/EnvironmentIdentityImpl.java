@@ -7,7 +7,7 @@ import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
 /**
- * F5.3: the identity of the environment the console describes.
+ * The identity of the environment the console describes.
  *
  * <p>The label is what makes two runs distinguishable — in the header, in {@code /meta}, in every
  * audit row and in the CSV header. A literal {@code $[env:...]} placeholder is not a label: it

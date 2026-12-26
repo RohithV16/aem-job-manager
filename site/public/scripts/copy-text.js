@@ -51,6 +51,21 @@
     return copied;
   }
 
+  function selectCopySource(button) {
+    if (!button || typeof button.closest !== 'function') return false;
+    const scope = button.closest('.hero-code, .install-card-code') || button.parentElement;
+    const code = scope ? scope.querySelector('code, pre') : null;
+    if (!code) return false;
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    const selection = window.getSelection();
+    if (!selection) return false;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  }
+
   window.ajmCopyText = copyText;
   window.ajmAnnounce = announce;
+  window.ajmCopyFallback = selectCopySource;
 })();

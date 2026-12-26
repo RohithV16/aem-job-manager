@@ -19,7 +19,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F6.3: a check that cannot decide reports UNKNOWN, the aggregate is worst-row-wins, and a slow
+ * A check that cannot decide reports UNKNOWN, the aggregate is worst-row-wins, and a slow
  * AEM queue is a WARN on the platform check - never a CRITICAL console failure.
  */
 class ConsoleHealthServiceTest {

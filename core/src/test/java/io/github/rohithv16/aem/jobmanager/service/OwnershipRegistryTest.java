@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** F5.6: deterministic precedence, visible conflicts, Platform for unowned OOTB topics. */
+/** Deterministic precedence, visible conflicts, Platform for unowned OOTB topics. */
 class OwnershipRegistryTest {
 
     private static OwnershipRegistry.Rule rule(String site, int sla, String... patterns) {
@@ -51,7 +51,7 @@ class OwnershipRegistryTest {
                 rule("payroll", 0, "com/acme/payroll/*"));
         assertTrue(OwnershipRegistry.overlapping("com/acme/*", "com/acme/payroll/*"));
         assertFalse(OwnershipRegistry.overlapping("com/acme/*", "org/other/*"));
-        // H1: nested prefixes are a hierarchy, not a conflict - the longest prefix wins.
+        // Nested prefixes are a hierarchy, not a conflict - the longest prefix wins.
         assertTrue(OwnershipRegistry.conflicts(rules).isEmpty(),
                 "site/* plus site/payroll/* is the documented hierarchy");
     }

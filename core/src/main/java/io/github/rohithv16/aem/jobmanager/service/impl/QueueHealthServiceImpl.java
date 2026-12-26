@@ -186,7 +186,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
                 : sampleWaits(queue.getName(), facts.allTopics ? List.of() : sampleTopics, now,
                         sampleCache);
         Long waitP50 = QueueHealthService.percentile(waits, 50);
-        // P6-09: a "p95" computed from one observation is that observation, not a percentile.
+        // A "p95" computed from one observation is that observation, not a percentile.
         Long waitP95 = waits.length < MIN_SAMPLES ? null : QueueHealthService.percentile(waits, 95);
         Long oldest = waits.length == 0 ? null : max(waits);
 
@@ -472,7 +472,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
         } else {
             status = "BREACH";
         }
-        // P6-08: below MIN_SAMPLES the "share" is one job, not a rate. Report null, not 1.0 or 0.0.
+        // Below MIN_SAMPLES the "share" is one job, not a rate. Report null, not 1.0 or 0.0.
         Double burn5 = samples5 < MIN_SAMPLES ? null : (double) breaches5 / samples5;
         Double burn60 = samples < MIN_SAMPLES ? null : (double) breachTotal / samples;
         return new Slo(sloMs, status, waits.length, breaches, burn5, burn60, samples5, samples);

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * F8.7: the quarantine mechanism itself, and the template for a flaky test.
+ * The quarantine mechanism itself, and the template for a flaky test.
  *
  * <p>Owner: build maintainers. Expiry: 10 days from the tag date. Promotion rule: a quarantined
  * test that stays green under {@code mvn -Pquarantine test} for 10 consecutive days loses the tag.

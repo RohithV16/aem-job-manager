@@ -8,6 +8,10 @@ updates:
     directory: "/ui.frontend"
     schedule:
       interval: "weekly"
+  - package-ecosystem: "npm"
+    directory: "/site"
+    schedule:
+      interval: "weekly"
   - package-ecosystem: "maven"
     directory: "/"
     schedule:

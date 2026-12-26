@@ -40,7 +40,7 @@ export function AuditView({
 }: Readonly<{
   meta: Meta;
   notify: (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
-  /** #3a: jump from an audit row to the job it acted on. */
+/** jump from an audit row to the job it acted on. */
   onOpenJob?: (jobId: string) => void;
 }>) {
   const today = new Date();
@@ -56,6 +56,9 @@ export function AuditView({
   const [jobIdFilter, setJobIdFilter] = useState('');
   const [requestIdFilter, setRequestIdFilter] = useState('');
   const [limit, setLimit] = useState(500);
+  /** render at most AUDIT_PAGE_SIZE rows at once even when the API returns up to 2000. */
+  const AUDIT_PAGE_SIZE = 50;
+  const [auditPage, setAuditPage] = useState(0);
   const [debouncedActor, setDebouncedActor] = useState('');
   const [debouncedJobId, setDebouncedJobId] = useState('');
   const [debouncedRequestId, setDebouncedRequestId] = useState('');
@@ -78,6 +81,18 @@ export function AuditView({
     requestId: debouncedRequestId || undefined,
     limit,
   };
+  const paramsKey = JSON.stringify(params);
+  const audit = useAudit(params, meta.capabilities.canViewAudit);
+  useEffect(() => {
+    setAuditPage(0);
+  }, [paramsKey]);
+  const auditRecords = audit.data?.records ?? [];
+  const auditPageCount = Math.max(1, Math.ceil(auditRecords.length / AUDIT_PAGE_SIZE));
+  const currentAuditPage = Math.min(auditPage, auditPageCount - 1);
+  const visibleRecords = auditRecords.slice(
+    currentAuditPage * AUDIT_PAGE_SIZE,
+    (currentAuditPage + 1) * AUDIT_PAGE_SIZE,
+  );
 
   const applyPreset = (preset: 'today' | '24h' | '7d' | 'mine') => {
     const now = new Date();
@@ -101,8 +116,6 @@ export function AuditView({
       notify(ok ? 'success' : 'error', ok ? 'Request id copied' : 'Could not copy request id');
     });
   };
-  const audit = useAudit(params, meta.capabilities.canViewAudit);
-
   if (!meta.capabilities.canViewAudit) {
     return (
       <main className="ajm-main" id="ajm-main" tabIndex={-1}>
@@ -274,15 +287,41 @@ export function AuditView({
           </tr>
         </thead>
         <tbody className="ajm-table__scroll ajm-table__scroll--audit" tabIndex={SCROLL_REGION_TAB_INDEX}>
-          {audit.data?.records.map((record) => (
+          {visibleRecords.map((record) => (
             <AuditRow key={record.id} record={record} onOpenJob={onOpenJob} onCopyRequestId={copyRequestId} />
           ))}
         </tbody>
       </table>
 
       <div className="ajm-table-footer" role="status" aria-live="polite" aria-atomic="true">
-        <span>{audit.data ? `${audit.data.records.length} of ${audit.data.total} records` : 'Loading audit…'}</span>
+        <span>
+          {audit.data
+            ? auditPageCount === 1
+              ? `${visibleRecords.length} of ${audit.data.total} records`
+              : `${currentAuditPage * AUDIT_PAGE_SIZE + 1}–${currentAuditPage * AUDIT_PAGE_SIZE + visibleRecords.length} of ${audit.data.total} records`
+            : 'Loading audit…'}
+        </span>
         {audit.data?.truncated ? <span className="ajm-muted">Increase the limit to see older records. The CSV export is not limited by this page size.</span> : null}
+        {auditPageCount > 1 ? (
+          <div className="ajm-table-footer__actions">
+            <button
+              type="button"
+              className="ajm-button ajm-button--ghost"
+              disabled={currentAuditPage === 0}
+              onClick={() => setAuditPage(Math.max(0, currentAuditPage - 1))}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="ajm-button ajm-button--ghost"
+              disabled={currentAuditPage >= auditPageCount - 1}
+              onClick={() => setAuditPage(Math.min(auditPageCount - 1, currentAuditPage + 1))}
+            >
+              Next
+            </button>
+          </div>
+        ) : null}
       </div>
     </main>
   );
@@ -338,7 +377,7 @@ function AuditRow({ record, onOpenJob, onCopyRequestId }: Readonly<{
         {record.message ?? '—'}
       </td>
       <td data-col="duration" className="ajm-mono" aria-label={`Audit duration: ${duration}`}>{duration}</td>
-      {/* F6.2: the same id as the access log line, so a screenshot and a log grep agree. */}
+      {/* The same id as the access log line, so a screenshot and a log grep agree. */}
       <td data-col="request" className="ajm-mono"
         aria-label={`Audit request id: ${requestId ?? 'not recorded'}`}
         data-request-id={requestId ?? undefined}

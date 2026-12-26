@@ -6,7 +6,7 @@ import org.apache.sling.event.jobs.Job;
 import java.util.List;
 
 /**
- * Answers "why is this job not running?" from the Sling queue API (F2.2).
+ * Answers "why is this job not running?" from the Sling queue API.
  *
  * <p>The console may only state facts the platform reports: a queue is suspended, a topic has no
  * registered consumer, the job is pinned to another instance, or it is simply behind other work.

@@ -8,7 +8,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** H3: an absent topicPrefixes key is a WARN naming the key, never a silent semantics change. */
+/** An absent topicPrefixes key is a WARN naming the key, never a silent semantics change. */
 class ReadinessServicePrefixesTest {
 
     @Test

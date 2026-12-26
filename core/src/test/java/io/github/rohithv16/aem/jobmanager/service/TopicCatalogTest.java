@@ -289,6 +289,31 @@ class TopicCatalogTest {
                 catalog.topics().stream().map(JobDtos.Topic::topic).toList());
     }
 
+    @Test
+    void handlerTopicsAreCachedUntilTheServiceListenerInvalidatesThem() throws Exception {
+        when(settings.dynamicDiscovery()).thenReturn(true);
+        stubDiscovery(List.of(reference("com/acme/one")));
+
+        ((TopicCatalogImpl) catalog).activate(bundleContext);
+        org.mockito.ArgumentCaptor<org.osgi.framework.ServiceListener> captor =
+                org.mockito.ArgumentCaptor.forClass(org.osgi.framework.ServiceListener.class);
+        org.mockito.Mockito.verify(bundleContext).addServiceListener(captor.capture(),
+                org.mockito.ArgumentMatchers.contains("JobConsumer"));
+
+        assertEquals(Set.of("com/acme/one"), catalog.handlerTopics());
+        assertEquals(Set.of("com/acme/one"), catalog.handlerTopics());
+        org.mockito.Mockito.verify(bundleContext, org.mockito.Mockito.times(2))
+                .getServiceReferences(org.mockito.ArgumentMatchers.<Class<Object>>any(), (String) isNull());
+
+        // A handler arriving later invalidates the cached set.
+        stubDiscovery(List.of(reference("com/acme/one, com/acme/two")));
+        captor.getValue().serviceChanged(new org.osgi.framework.ServiceEvent(
+                org.osgi.framework.ServiceEvent.REGISTERED, mock(org.osgi.framework.ServiceReference.class)));
+        assertEquals(Set.of("com/acme/one", "com/acme/two"), catalog.handlerTopics());
+        ((TopicCatalogImpl) catalog).deactivate(bundleContext);
+        org.mockito.Mockito.verify(bundleContext).removeServiceListener(captor.getValue());
+    }
+
     // --- fixtures -------------------------------------------------------------------------------
 
     private static ServiceReference<?> reference(Object topics) {

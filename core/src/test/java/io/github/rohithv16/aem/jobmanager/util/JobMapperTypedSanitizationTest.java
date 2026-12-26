@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.util;
 
+import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -240,5 +241,34 @@ class JobMapperTypedSanitizationTest {
 
         assertFalse(String.valueOf(sanitized.properties().get("object")).contains("abc"));
         assertEquals("plain", sanitized.properties().get("renderer"));
+    }
+
+    @Test
+    void theBudgetCountsUtf8BytesSoMultibyteValuesAreCapped() throws Exception {
+        // Each CJK character is 3 UTF-8 bytes; a UTF-16 char budget would allow ~3x overflow.
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("first", "中".repeat(100));
+        source.put("second", "中".repeat(100));
+
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 400, List.of());
+
+        assertTrue(sanitized.omitted());
+        assertTrue(Json.MAPPER.writeValueAsString(sanitized.properties())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 400);
+}
+
+    @Test
+    void aHugeArrayIsCappedBeforeAllocationAndMarkedOmitted() {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("bytes", new byte[1_000_000]);
+        source.put("small", "ok");
+
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 20_000, List.of());
+
+        assertTrue(sanitized.omitted(), "an oversized array must be omitted, not materialised");
+        assertEquals("ok", sanitized.properties().get("small"));
+        Object stored = sanitized.properties().get("bytes");
+        assertTrue(stored == null || ((List<?>) stored).size() <= 1024,
+                "array length is capped before boxing");
     }
 }

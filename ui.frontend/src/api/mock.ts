@@ -511,7 +511,7 @@ export async function mockAction(action: string, jobIds: string[], reason: strin
   return { results, success: true, message: `${results.length} job${results.length === 1 ? '' : 's'} updated.` };
 }
 
-/** F6.4 mock: one healthy queue and one stalled queue, so the board shows both states. */
+/** Mock: one healthy queue and one stalled queue, so the board shows both states. */
 export async function mockQueue(): Promise<QueueBoard> {
   return {
     generatedAt: new Date().toISOString(),
@@ -551,7 +551,7 @@ export async function mockQueue(): Promise<QueueBoard> {
   };
 }
 
-/** F6.5 mock: a passing report, admin-only. */
+/** Mock: a passing report, admin-only. */
 export async function mockDiagnostics(): Promise<Diagnostics> {
   return {
     generatedAt: new Date().toISOString(),
@@ -589,7 +589,7 @@ export async function mockDiagnostics(): Promise<Diagnostics> {
   };
 }
 
-/* ── shared views (Gap #2) ────────────────────────────────────────────────── */
+/** ── shared views ────────────────────────────────────────────────── */
 
 /**
  * The mock console keeps its shared views in memory so `?mock=1` exercises the same three calls the

@@ -11,6 +11,7 @@ import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.ReadinessService;
+import io.github.rohithv16.aem.jobmanager.service.impl.ReadinessServiceImpl;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.models.annotations.Exporter;
@@ -122,8 +123,12 @@ public class HealthModel {
             DeploymentProfileService.Topology topology = deployment.topology(request.getResourceResolver());
             body.put("topology", topology);
             body.put("tier", topology.tier());
-            // The doctor's rows, in the same shape the About panel renders.
-            body.put("readiness", readiness.report(request.getResourceResolver()));
+            // the doctor's detail/fix text discloses configuration (group names, topic
+            // prefixes, console URL), so only administrators receive it. Viewers get the same
+            // status counts and detail-free check rows.
+            ReadinessService.Report reportForCaller = readiness.report(request.getResourceResolver());
+            body.put("readiness", ReadinessServiceImpl.forCapabilities(
+                    reportForCaller, ApiSupport.isAdmin(capabilities)));
             // The console's own health report, with rows scoped console or platform.
             Map<String, Object> console = new LinkedHashMap<>();
             console.put(STATUS_KEY, report.status());

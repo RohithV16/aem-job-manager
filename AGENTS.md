@@ -22,8 +22,9 @@ console content, OSGi configuration files and embedded UI packages under
 package, uploads and installs it, and verifies the matching core bundle is `Active` and the
 dashboard responds. Runtime data under `/var/aem-job-manager` and `/conf/aem-job-manager` is kept.
 
-Options: `-p` / `--port PORT`, `--skip-build` (reuse the existing `all/target` package),
+Options: `-p` / `--port PORT`, `--host HOST`, `--skip-build` (reuse the existing `all/target` package),
 `--with-tests` (run Maven without `-DskipTests`), `--offline` (Maven `-o`), `-h` / `--help`.
+Environment overrides: `AEM_HOST`, `AEM_PORT`, `AEM_USER`, `AEM_PASSWORD` (CLI options win over env).
 
 Prefer this script over `mvn ... -PautoInstallSinglePackage` while iterating locally on the same
 version; use the Maven `autoInstallSinglePackage` profile for the normal released-version flow.

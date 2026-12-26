@@ -8,10 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * F5.2: the probe may not lie upward. aemaacs needs positive evidence; sdk needs the sdk run
+ * The probe may not lie upward. aemaacs needs positive evidence; sdk needs the sdk run
  * mode; with neither proof and no install permission the answer is unknown, not a guess.
  *
- * <p>C1: the links are a property of the caller, not of the cached instance snapshot, so two
+ * <p>the links are a property of the caller, not of the cached instance snapshot, so two
  * roles asking about the same probe must get different descriptors.</p>
  */
 class DeploymentProfileServiceTest {

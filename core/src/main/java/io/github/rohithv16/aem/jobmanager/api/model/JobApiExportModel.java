@@ -11,6 +11,7 @@ import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.JobQuery;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
+import io.github.rohithv16.aem.jobmanager.service.impl.JobQueryServiceImpl;
 import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
@@ -87,8 +88,13 @@ public class JobApiExportModel {
             JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
             long started = System.currentTimeMillis();
             boolean detail = RESOURCE_TYPE_DETAIL.equals(request.getResource().getResourceType());
+            String id = detail ? request.getParameter("id") : null;
+            if (id != null && !id.isBlank() && !JobQueryServiceImpl.isValid(id.trim())) {
+                throw new ApiException(400, "INVALID_JOB_ID",
+                        "The job id contains unsupported characters.");
+            }
             Object result = detail
-                    ? queryService.detail(request.getParameter("id"), capabilities)
+                    ? queryService.detail(id, capabilities)
                     : queryService.list(query(), capabilities);
             recordRead(capabilities, detail, result, started);
             data = Json.MAPPER.convertValue(result, new TypeReference<Map<String, Object>>() { });

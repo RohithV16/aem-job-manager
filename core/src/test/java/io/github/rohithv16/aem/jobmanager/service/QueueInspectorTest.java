@@ -301,6 +301,34 @@ class QueueInspectorTest {
         assertTrue(inspector.all().isEmpty());
     }
 
+    @Test
+    void aRemotePinTakesPrecedenceOverMissingLocalHandlers() {
+        Queue queue = queue("queue", false, 0, 0);
+        when(jobManager.getQueue("queue")).thenReturn(queue);
+        when(catalog.handlersKnown()).thenReturn(true);
+        when(catalog.handlerTopics()).thenReturn(Set.of("com/acme/other"));
+
+        JobDtos.QueueState state = inspector.inspect("queue", "com/acme/import", "instance-b", null);
+
+        assertTrue(state.explanation().contains("Assigned to instance"), state.explanation());
+        assertFalse(state.noHandler(),
+                "a missing local consumer is not evidence about a remote instance");
+        org.mockito.Mockito.verify(catalog, org.mockito.Mockito.never()).handlerTopics();
+    }
+
+    @Test
+    void allQueuesReusesEachResolvedQueueInsteadOfEnumeratingAgain() {
+        Queue first = queue("queue-1", false, 0, 0);
+        Queue second = queue("queue-2", false, 1, 0);
+        when(jobManager.getQueues()).thenReturn(List.of(first, second));
+
+        List<JobDtos.QueueState> states = inspector.all();
+
+        assertEquals(2, states.size());
+        org.mockito.Mockito.verify(jobManager, org.mockito.Mockito.never()).getQueue(org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.verify(jobManager, org.mockito.Mockito.times(1)).getQueues();
+    }
+
     // --- fixtures -------------------------------------------------------------------------------
 
     private static Job job(String queueName) {

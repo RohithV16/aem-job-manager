@@ -3,7 +3,7 @@ package io.github.rohithv16.aem.jobmanager.audit;
 import java.util.Map;
 
 /**
- * F6.6: the audit sink SPI.
+ * The audit sink SPI.
  *
  * <p>Implementations are OSGi services; the dispatcher picks up every {@code AuditSink} and calls
  * {@link #accept(SinkRecord)}. A sink must not throw to signal "not delivered" (return false), but

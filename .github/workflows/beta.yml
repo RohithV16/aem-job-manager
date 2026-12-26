@@ -83,6 +83,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Check out the dispatched branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,10 +106,14 @@ jobs:
               *) LAST_STABLE="${tag#v}"; break ;;
             esac
           done
-          # The stable base this beta targets, then how many betas already exist for it.
+          # The stable base this beta targets, then the highest existing -beta.N suffix for it
+          # (not the tag count: a deleted tag must never cause beta number reuse).
           BASE="$(python3 scripts/next-version.py beta "$LAST_STABLE" "$BUMP" 0)"
           BASE="${BASE%-beta.*}"
-          COUNT="$(git tag --list "v${BASE}-beta.*" | wc -l | tr -d ' ')"
+          BASE_RE="${BASE//./\\.}"
+          MAX_SUFFIX="$(git tag --list "v${BASE}-beta.*" \
+            | sed -nE "s#^v${BASE_RE}-beta\.([0-9]+)$#\1#p" | sort -n | tail -n 1)"
+          COUNT="${MAX_SUFFIX:-0}"
           VERSION="$(python3 scripts/next-version.py beta "$LAST_STABLE" "$BUMP" "$COUNT")"
           test -n "$VERSION" || { echo "::error::No beta version was computed"; exit 1; }
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
@@ -142,7 +148,7 @@ jobs:
 
       # Runner-only version bump: never committed, never pushed to the branch.
       - name: Move the POMs to the beta version
-        run: mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.2:set -DnewVersion=${{ steps.beta.outputs.version }} -DgenerateBackupPoms=false
+        run: mvn -B -ntp versions:set -DnewVersion=${{ steps.beta.outputs.version }} -DgenerateBackupPoms=false
 
       # Plain package: no signing, no Maven Central. The tests ran in the gate, so they
       # are skipped here — this build exists to produce the testable set.
@@ -199,3 +205,10 @@ jobs:
             --generate-notes \
             "${NOTES_START[@]}" \
             --notes "$NOTES"
+
+      - name: Attest beta artifacts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            all/target/aem-job-manager.all-${{ steps.beta.outputs.version }}.zip
+            all/target/aem-job-manager.core-${{ steps.beta.outputs.version }}.jar

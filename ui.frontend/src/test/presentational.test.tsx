@@ -86,14 +86,14 @@ describe('KpiStrip', () => {
     expect(screen.getByTitle('Active: 2 in this window')).toBeInTheDocument();
     expect(screen.getByTitle('Stopped: 0 in this window')).toBeInTheDocument();
     // The count is the heading's and the footer's to print. The Total cell was a fourth copy of it
-    // and, worse, the unlabelled "clear every status filter" control wearing a metric (F4/F22).
+    // And, worse, the unlabelled "clear every status filter" control wearing a metric.
     expect(screen.queryByTitle(/Total/)).toBeNull();
   });
 
   it('never captions a cell as a claim about the queue', () => {
     render(strip(summary));
     // "20% of tracked" and "matching the current filters" turned a facet into a statement about
-    // the whole queue — and it was wrong exactly when the queue was being triaged (F2).
+    // The whole queue — and it was wrong exactly when the queue was being triaged.
     expect(screen.queryByText(/% of tracked/)).toBeNull();
     expect(screen.queryByText(/matching the current filters/)).toBeNull();
   });

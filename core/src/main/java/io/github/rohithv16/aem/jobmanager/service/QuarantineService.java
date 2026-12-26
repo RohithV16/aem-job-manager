@@ -5,7 +5,7 @@ import org.apache.sling.event.jobs.Job;
 
 /**
  * Captures the evidence of a terminal failure before the history entry is removed or ages out
- * (F2.5), and redrives it as a new job.
+ *, and redrives it as a new job.
  */
 public interface QuarantineService {
 
@@ -65,7 +65,7 @@ public interface QuarantineService {
     }
 
     /**
-     * F7.3: blanks the free text of one quarantine record and returns what changed plus the
+     * Blanks the free text of one quarantine record and returns what changed plus the
      * irreversibility caveat (versioning / backups). The stored copy is overwritten in place.
      */
     JobDtos.RedactionResult redact(String id, String actor, String reason);

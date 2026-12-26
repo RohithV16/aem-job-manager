@@ -16,40 +16,6 @@ import { formatDate, relativeTime } from '../lib/format';
  * for the real virtualizer to render real rows, instead of mocking the library away.
  */
 
-class FakeIntersectionObserver {
-  static instances: FakeIntersectionObserver[] = [];
-
-  readonly elements = new Set<Element>();
-
-  constructor(
-    private readonly callback: IntersectionObserverCallback,
-    readonly options?: IntersectionObserverInit,
-  ) {
-    FakeIntersectionObserver.instances.push(this);
-  }
-
-  observe(element: Element) {
-    this.elements.add(element);
-  }
-
-  unobserve(element: Element) {
-    this.elements.delete(element);
-  }
-
-  disconnect() {
-    this.elements.clear();
-  }
-
-  /** Report the last observed element entering or leaving the trigger zone. */
-  report(isIntersecting: boolean) {
-    const target = [...this.elements][0] ?? document.body;
-    this.callback(
-      [{ isIntersecting, target } as IntersectionObserverEntry],
-      this as unknown as IntersectionObserver,
-    );
-  }
-}
-
 class FakeResizeObserver {
   constructor(private readonly callback: ResizeObserverCallback) {}
 
@@ -78,12 +44,10 @@ beforeAll(() => {
       get: () => 600,
     });
   }
-  vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
 });
 
 afterAll(() => {
-  FakeIntersectionObserver.instances = [];
   vi.unstubAllGlobals();
   for (const name of HTML_PROTOTYPE_GAPS) {
     const descriptor = originals.get(name);
@@ -415,9 +379,26 @@ describe('the list’s states', () => {
     expect(screen.queryAllByRole('row')).toHaveLength(1);
   });
 
-  it('announces that the next page is loading', () => {
-    renderTable({ hasMore: true, isLoadingMore: true, onLoadMore: () => undefined });
-    expect(screen.getByRole('status')).toHaveTextContent('Loading more jobs…');
+  it('numbers rows globally from rowOffset while aria-rowcount stays global', () => {
+    const { container } = renderTable({ jobs: [job(1), job(2)], available: 100, rowOffset: 50 });
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '101');
+    expect(container.querySelector('[data-row-index="0"]')).toHaveAttribute('aria-rowindex', '52');
+    expect(container.querySelector('[data-row-index="1"]')).toHaveAttribute('aria-rowindex', '53');
+  });
+
+  it('sanitizes untrusted job ids used in aria-describedby', () => {
+    const { container } = renderTable({
+      jobs: [job(1, {
+        id: '2026/12/25 10:00 job-1',
+        queueState: {
+          name: 'queue', suspended: true, topics: [], pending: 0, active: 0,
+          noHandler: false, maxParallel: 1, maxRetries: 0, retryDelayMs: 0,
+        },
+      })],
+    });
+    const describedBy = container.querySelector('[data-note]')?.getAttribute('aria-describedby');
+    expect(describedBy).toMatch(/^ajm-status-notes-[A-Za-z0-9_-]+$/);
+    expect(container.querySelector(`[id="${describedBy}"]`)).not.toBeNull();
   });
 
   it('restores focus to the row the operator came back from', async () => {
@@ -432,63 +413,6 @@ describe('the list’s states', () => {
       columns: [...DEFAULT_COLUMNS, 'sling'],
     });
     expect(container.querySelector('[data-row-index="0"] [data-col="sling"]')?.textContent).toContain('GIVEN_UP');
-  });
-});
-
-describe('the infinite-scroll sentinel', () => {
-  const scrollRegion = (container: HTMLElement) =>
-    container.querySelector<HTMLElement>('#ajm-jobs-table > .ajm-table__scroll') as HTMLElement;
-
-  const sentinel = (container: HTMLElement) =>
-    container.querySelector<HTMLElement>('[aria-hidden="true"].ajm-table__sentinel') as HTMLElement;
-
-  it('asks for the next page only after a real scroll reaches the bottom', () => {
-    FakeIntersectionObserver.instances = [];
-    const onLoadMore = vi.fn();
-    const { container } = renderTable({ hasMore: true, onLoadMore });
-
-    // Rendered but never scrolled: a short list must not load itself unattended.
-    FakeIntersectionObserver.instances.at(-1)?.report(true);
-    expect(onLoadMore).not.toHaveBeenCalled();
-
-    fireEvent.scroll(scrollRegion(container));
-    expect(onLoadMore).toHaveBeenCalledTimes(1);
-  });
-
-  it('waits for the sentinel to leave the trigger zone before arming again', () => {
-    FakeIntersectionObserver.instances = [];
-    const onLoadMore = vi.fn();
-    renderTable({ hasMore: true, onLoadMore });
-    const observer = FakeIntersectionObserver.instances.at(-1)!;
-
-    observer.report(true);
-    expect(onLoadMore).not.toHaveBeenCalled();
-
-    // Leaving the zone arms it; re-entering then loads exactly one page.
-    observer.report(false);
-    observer.report(true);
-    expect(onLoadMore).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not load when the scroll stops well above the sentinel', () => {
-    FakeIntersectionObserver.instances = [];
-    const onLoadMore = vi.fn();
-    const { container } = renderTable({ hasMore: true, onLoadMore });
-    // A sentinel 5000 px below the viewport is not "near the bottom".
-    vi.spyOn(sentinel(container), 'getBoundingClientRect').mockReturnValue({
-      top: 5000, bottom: 5040, left: 0, right: 0, width: 0, height: 40, x: 0, y: 5000,
-      toJSON: () => ({}),
-    } as DOMRect);
-
-    fireEvent.scroll(scrollRegion(container));
-    expect(onLoadMore).not.toHaveBeenCalled();
-  });
-
-  it('stops observing the sentinel while a page is already loading', () => {
-    FakeIntersectionObserver.instances = [];
-    const { container } = renderTable({ hasMore: true, isLoadingMore: true, onLoadMore: () => undefined });
-    // The sentinel is hidden from the observer for the duration of the fetch.
-    expect(FakeIntersectionObserver.instances.at(-1)?.elements.has(sentinel(container))).toBe(false);
   });
 });
 
@@ -603,7 +527,7 @@ describe('the motion the table may not perform', () => {
   });
 });
 
-describe('the created column (F6)', () => {
+describe('the created column', () => {
   it('is a default column, mounted straight after the job and in its own track', () => {
     const { container } = renderTable();
     const headers = [...container.querySelectorAll<HTMLElement>('[role="columnheader"][data-col]')]
@@ -634,7 +558,7 @@ describe('the created column (F6)', () => {
   });
 });
 
-describe('the duration column (F7)', () => {
+describe('the duration column', () => {
   const durationCell = (container: HTMLElement) =>
     container.querySelector('[data-row-index="0"] [data-col="duration"]') as HTMLElement;
 
@@ -660,7 +584,7 @@ describe('the duration column (F7)', () => {
   });
 });
 
-describe('the progress column is honest (F8)', () => {
+describe('the progress column is honest', () => {
   const progressCell = (container: HTMLElement, index = 0) =>
     container.querySelector(`[data-row-index="${index}"] [data-col="progress"]`) as HTMLElement;
 
@@ -716,7 +640,7 @@ describe('the progress column is honest (F8)', () => {
   });
 });
 
-describe('the status notes a keyboard user can reach (F17)', () => {
+describe('the status notes a keyboard user can reach', () => {
   const noteFor = (container: HTMLElement, chip: Element) => {
     const id = chip.getAttribute('aria-describedby');
     expect(id).toBeTruthy();
@@ -795,7 +719,7 @@ describe('no bulk selection controls', () => {
   });
 });
 
-describe('sortable headers and job id actions (#4/#10-refinement)', () => {
+describe('sortable headers and job id actions', () => {
   it('writes the header sort through onSort with aria-sort on the active column only', () => {
     const onSort = vi.fn();
     const { container } = renderTable({ sort: 'created', order: 'desc', onSort });

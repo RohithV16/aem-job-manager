@@ -36,7 +36,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F8.11: the relay delivers to each configured transport once, refuses over the cap and redacts the
+ * The relay delivers to each configured transport once, refuses over the cap and redacts the
  * payload. Notifications are on by default and email is the default channel; Slack and Teams are
  * opt-in by setting their webhook URL in OSGi.
  *

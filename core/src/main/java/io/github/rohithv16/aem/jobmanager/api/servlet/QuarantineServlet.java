@@ -27,7 +27,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * {@code …/api/quarantine} — the Parked store (F2.5).
+ * {@code …/api/quarantine} — the Parked store.
  *
  * <ul>
  *   <li>{@code GET} (administrator only): {@code ?id=<fingerprint>/<jobId>} returns one record,
@@ -94,7 +94,7 @@ public class QuarantineServlet extends ApiServlet {
             }
             JobDtos.QuarantinePage page = quarantine.list(param(request, "fingerprint", null),
                     intParam(request, "limit", 100));
-            // C1: emit the live write verdict. The Parked tab renders Redrive from this field, so
+            // emit the live write verdict. The Parked tab renders Redrive from this field, so
             // the control can never promise a write the POST below refuses.
             page = page.withCanRedrive(canRedrive(capabilities));
             boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
@@ -119,7 +119,7 @@ public class QuarantineServlet extends ApiServlet {
         long started = System.currentTimeMillis();
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
-            // F5.4: the tier gate is a property of the instance, not of the request. It runs
+            // The tier gate is a property of the instance, not of the request. It runs
             // before CSRF and before any job is resolved, so a publish instance always answers
             // TIER_READ_ONLY and never looks like a CSRF or permission problem.
             context.requireWriteTier();
@@ -131,7 +131,7 @@ public class QuarantineServlet extends ApiServlet {
             validateRequestId(requestId);
             requireQuarantineId(id);
             requireWritable(capabilities);
-            // F7.3: redaction is a separate, administrator-only action on the same resource type.
+            // Redaction is a separate, administrator-only action on the same resource type.
             // It has its own audit action and its own refusal text; it is never a redrive.
             if ("redact".equalsIgnoreCase(string(payload.get("action")))) {
                 redact(request, response, capabilities, id, reason, started);
@@ -182,7 +182,12 @@ public class QuarantineServlet extends ApiServlet {
             throw ApiException.badRequest("A reason of at least "
                     + settings(context).minReasonLength() + " characters is required to redrive.");
         }
-        JobDtos.QuarantineRecord entry = quarantine.read(id);
+        // enforce the topic scope before any other verdict (OOTB, redaction, audit).
+        // An out-of-scope id must be indistinguishable from a missing one, so no 403 or refusal
+                // can act as an existence oracle for another team's quarantined record.
+        JobDtos.QuarantineRecord entry = quarantine instanceof io.github.rohithv16.aem.jobmanager.service.impl.QuarantineServiceImpl impl
+                ? impl.read(id, capabilities)
+                : scopedRead(id, capabilities);
         if (!settings(context).allowOotbOperations() && !catalog.isCustom(entry.topic())) {
             throw new ApiException(403, JobActionPolicy.OOTB_PROTECTED,
                     "Operations on out-of-the-box jobs are disabled.");
@@ -218,6 +223,17 @@ public class QuarantineServlet extends ApiServlet {
         // The RedriveResponse outcome is the contract, including ERROR and REFUSED: a failed
         // redrive is a normal 200 outcome the client reports, not a non-envelope 500.
         writeJson(response, 200, result);
+    }
+
+        /** Fallback for a non-JCR QuarantineService double: same 404 for out-of-scope and absent. */
+    private JobDtos.QuarantineRecord scopedRead(String id, JobDtos.Capabilities capabilities) {
+        JobDtos.QuarantineRecord entry = quarantine.read(id);
+        if (capabilities == null
+                || !io.github.rohithv16.aem.jobmanager.security.TopicPolicy.allows(
+                        capabilities.topicPrefixes(), entry.topic())) {
+            throw ApiException.notFound("The quarantine record does not exist.");
+        }
+        return entry;
     }
 
     private void writeRefusal(SlingHttpServletRequest request, SlingHttpServletResponse response,
@@ -274,7 +290,7 @@ public class QuarantineServlet extends ApiServlet {
     }
 
     /**
-     * F7.3: blank the free text of one stored record.
+     * Blank the free text of one stored record.
      *
      * <p>Administrator only. The INTENT row is written before the payload is touched, so a redaction
      * that cannot be audited does not happen; the outcome row names the fields that were cleared and
@@ -349,7 +365,7 @@ public class QuarantineServlet extends ApiServlet {
     }
 
     /**
-     * The effective redrive verdict for this caller (C1). Both the Parked payload's
+     * The effective redrive verdict for this caller. Both the Parked payload's
      * {@code canRedrive} and the POST above consult this pair, so the button and the endpoint
      * cannot disagree.
      */

@@ -6,6 +6,7 @@ import { JOB_LIST_TITLE, jobDocumentTitle } from '../lib/route';
 import {
   ACTION_ICON,
   ACTION_LABEL,
+  ACTION_TONE,
   JOB_ACTIONS,
   canAct,
   reasonFor,
@@ -48,7 +49,7 @@ function primaryAction(job: Job, available: Action[]): Action | undefined {
 function actionTone(action: Action, primary?: Action): string {
   if (action === 'REMOVE') return ' ajm-button--danger-ghost';
   if (action !== primary) return ' ajm-button--secondary';
-  return action === 'STOP' ? ' ajm-button--danger' : ' ajm-button--primary';
+  return ACTION_TONE[action] === 'danger' ? ' ajm-button--danger' : ' ajm-button--primary';
 }
 
 /** The primary first, then the residual verbs, with destructive Remove always last. */
@@ -718,18 +719,19 @@ export function JobDetailPage({
   error?: string;
   capabilities: Capabilities;
   onBack: () => void;
-  /** F2.1: open the other end of a lineage link without leaving the console. */
+  /** Open the other end of a lineage link without leaving the console. */
   onOpenJob: (jobId: string) => void;
   onAction: (job: Job, action: Action) => void;
   onRefresh: () => void;
   onNotify: (tone: 'success' | 'error' | 'info', title: string, detail?: string) => void;
-  /** #10: whether this job is pinned on this browser, and the toggle for it. */
+  /** whether this job is pinned on this browser, and the toggle for it. */
   pinned?: boolean;
   onTogglePin?: (job: Job) => void;
-  /** #13: leave for the Trigger dashboard prefilled from this job's parameters. */
+  /** leave for the Trigger dashboard prefilled from this job's parameters. */
   onTriggerSimilar?: (jobId: string) => void;
-  /** #6a: land on the list filtered to this job's topic (optionally only its successes). */
+  /** land on the list filtered to this job's topic (optionally only its successes). */
   onShowTopicJobs?: (topic: string, succeededOnly: boolean) => void;
+
   /**
    * Rendered inside the popup rather than as the route's page. A `<main>` cannot be nested in the
    * list's `<main>`, and there is already a page landmark on screen.
@@ -816,8 +818,11 @@ export function JobDetailPage({
     const link = document.createElement('a');
     link.href = url;
     link.download = `job-${shortId(job.id)}-log.txt`;
+    document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(url);
+    link.remove();
+  // Safari/Firefox cancel downloads when the blob URL is revoked synchronously.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (

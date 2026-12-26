@@ -298,16 +298,23 @@ class QuarantineServletAemContextTest {
     }
 
     @Test
-    void anOperatorScopedToAnotherTopicCannotRedrive() throws Exception {
+    void anOperatorScopedToAnotherTopicGetsTheSame404AsAnAbsentRecord() throws Exception {
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities(
                 "operator", true, true, true, false, true, false, false, true,
                 List.of("com/payments/")));
+        when(quarantine.read(anyString()))
+                .thenThrow(ApiException.notFound("The quarantine record does not exist."));
 
-        MockSlingHttpServletResponse response = post(
+        MockSlingHttpServletResponse scoped = post(
+                "{\"id\":\"" + VALID_ID + "\",\"reason\":\"incident\"}", true);
+        MockSlingHttpServletResponse absent = post(
                 "{\"id\":\"" + VALID_ID + "\",\"reason\":\"incident\"}", true);
 
-        assertEquals(403, response.getStatus());
-        assertEquals("TOPIC_NOT_PERMITTED", errorCode(response));
+        assertEquals(404, scoped.getStatus());
+        assertEquals(404, absent.getStatus());
+        assertEquals(body(scoped), body(absent),
+                "an out-of-scope id must be indistinguishable from an absent one");
+        assertEquals("NOT_FOUND", errorCode(scoped));
         verify(quarantine, never()).redrive(anyString(), anyString());
     }
 

@@ -129,6 +129,50 @@ describe('opening and closing', () => {
     trigger.remove();
   });
 
+ it('focuses the main region when returnFocus is no longer connected', () => {
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const main = document.createElement('main');
+    main.id = 'ajm-main';
+    main.tabIndex = -1;
+    document.body.appendChild(main);
+
+    const { rerender } = render(<></>);
+    rerender(
+      <CommandPalette open commands={commands} jobs={jobs} onOpenJob={() => undefined} onClose={() => undefined} />,
+    );
+    trigger.remove();
+    rerender(
+      <CommandPalette open={false} commands={commands} jobs={jobs} onOpenJob={() => undefined} onClose={() => undefined} />,
+    );
+    expect(main).toHaveFocus();
+    main.remove();
+  });
+
+ it('focuses the main region after a route-changing command', async () => {
+    const main = document.createElement('main');
+    main.id = 'ajm-main';
+    main.tabIndex = -1;
+    document.body.appendChild(main);
+    const run = vi.fn();
+    const navCommands = [
+      { id: 'tab:audit', label: 'Go to audit', group: 'Navigate', kind: 'command' as const, run },
+    ];
+    const { rerender } = render(
+      <CommandPalette open commands={navCommands} jobs={[]} onOpenJob={() => undefined} onClose={() => undefined} />,
+    );
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    rerender(
+      <CommandPalette open={false} commands={navCommands} jobs={[]} onOpenJob={() => undefined} onClose={() => undefined} />,
+    );
+    await nextFrame();
+    await nextFrame();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(main).toHaveFocus();
+    main.remove();
+  });
+
   it('focuses the text field on open', async () => {
     renderPalette();
     await nextFrame();

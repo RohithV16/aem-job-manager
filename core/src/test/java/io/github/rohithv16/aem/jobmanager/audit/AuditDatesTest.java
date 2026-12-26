@@ -11,7 +11,7 @@ import java.util.TimeZone;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * SEC-12: the audit day buckets are UTC, so the day a record lands in does not depend on the
+ * The audit day buckets are UTC, so the day a record lands in does not depend on the
  * author pod's local time zone.
  */
 class AuditDatesTest {

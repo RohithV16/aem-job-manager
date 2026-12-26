@@ -25,15 +25,15 @@ secrets setup, the release gate and readiness limits are in
 ## Release checklist
 
 1. Make sure `CHANGELOG.md` has the intended `Unreleased` entries and the release gate is green.
-2. Open **Actions → release → Run workflow** and choose the required `bump` (ignored when
-   `release_tag` is set), optionally set `release_tag`, and select at least one of
-   `github_release` or `maven_central`.
+2. Open **Actions → release → Run workflow** and choose the required `bump` (`patch`, `minor` or
+   `major`), and select at least one of `github_release` or `maven_central`.
 3. Let the workflow version the POMs, build and publish to Maven Central when selected, verify the
    `all` zip/core jar, cut the changelog and docs, commit and tag, create the GitHub Release when
    selected, refresh the docs website, and move `main` to the next `-SNAPSHOT`.
-4. If `github_release` was selected, verify the GitHub Release assets and checksums. If
-   `maven_central` was selected, verify the published coordinates on Maven Central (the workflow
-   waits until Central reports them published).
+4. If `github_release` was selected, verify the GitHub Release assets, checksums and build
+   provenance attestations (see [Verify a release](#verify-a-release)). If `maven_central` was selected, verify
+   the published coordinates on Maven Central (the workflow waits until Central reports them
+   published).
 
 ## Versioning
 
@@ -51,15 +51,13 @@ Do not deploy a `-SNAPSHOT` to Maven Central. Maven Central rejects `-SNAPSHOT` 
 ## Releasing: one manual dispatch, selected channels
 
 Releases are **manual only** — no push and no tag starts one. `.github/workflows/release.yml` is a
-`workflow_dispatch` with four inputs: `bump` (`patch`, `minor` or `major`), an optional
-`release_tag` (an existing stable tag such as `v1.0.1` to rebuild and publish), and two publish
-targets, `github_release` and `maven_central` (both unchecked by default; at least one must be
-selected or the workflow fails before building). For a new release, the version commit and tag are
-pushed to `main` either way. With `release_tag`, the run checks out that tag and skips the version
-bump, docs update, commit/tag, GitHub Release, docs-website refresh and next-snapshot steps; its only
-possible publish action is Maven Central, so a `release_tag` run requires `maven_central` and the
-workflow fails fast before the gate when only `github_release` is selected. Start a release from the
-repository's **Actions** tab; CI is the only supported release path.
+`workflow_dispatch` with three inputs: `bump` (`patch`, `minor` or `major`) and two publish targets,
+`github_release` and `maven_central` (both unchecked by default; at least one must be selected or the
+workflow fails before building). The `gate` job records the tested commit SHA and the `publish` job
+checks out that exact commit, so the published artifacts are the ones that passed the gate.
+`maven_central` publishing is additionally protected by the `maven-central-release` GitHub
+Environment with required reviewers. Start a release from the repository's **Actions** tab; CI is
+the only supported release path.
 
 The detailed step-by-step workflow, including gating, build, checksums and docs updates, is in
 [Release workflow steps](./release-reference.md#release-workflow-steps).
@@ -75,10 +73,26 @@ GitHub-only release advances the tag and GitHub Release while leaving Maven Cent
 published version; the Maven dependency snippets in `README.md`,
 `docs/reference/library-consumers.md`, `docs/getting-started/install.md` and
 `site/src/pages/index.astro` only advance when the run actually publishes to Maven Central
-(`maven_central` selected and the Central publish succeeds). To backfill an earlier tag on Central,
-dispatch `release` with that `release_tag` and `maven_central` selected; that run does not rewrite
-the docs snippets or latest-Central notes, so update them separately if the backfilled version
-becomes the latest Central release. See [Coordinates](./release-reference.md#coordinates).
+(`maven_central` selected and the Central publish succeeds). Backfilling an earlier tag to Maven
+Central cannot be done through `release.yml` (it only releases the version computed from `bump`);
+it must be handled out-of-band and, if it becomes the latest Central version, the snippets and
+latest-Central notes must be updated separately. See
+[Coordinates](./release-reference.md#coordinates).
+
+## Verify a release
+
+Every GitHub Release attaches `aem-job-manager.all-<version>.zip`,
+`aem-job-manager.core-<version>.jar` and `SHA256SUMS`, plus build-provenance attestations for both
+binary assets. Verify the checksums and provenance before installing:
+
+```bash
+shasum -a 256 -c SHA256SUMS
+gh attestation verify aem-job-manager.all-<version>.zip --repo RohithV16/aem-job-manager
+gh attestation verify aem-job-manager.core-<version>.jar --repo RohithV16/aem-job-manager
+```
+
+Maven Central artifacts are additionally GPG-signed by the `release` Maven profile. A checksum
+mismatch, missing attestation or failed signature check means do not install the artifact.
 
 ## Beta prereleases
 

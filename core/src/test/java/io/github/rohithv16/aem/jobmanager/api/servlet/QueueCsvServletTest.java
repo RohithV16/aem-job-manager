@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** P6-16: a queue name must never be evaluated as a spreadsheet formula. */
+/** A queue name must never be evaluated as a spreadsheet formula. */
 class QueueCsvServletTest {
 
     @Test

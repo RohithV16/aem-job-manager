@@ -93,9 +93,10 @@ error paths; never set `Cache-Control` yourself.
 
 ## Resolver rules
 
-**No endpoint uses path-bound servlets (`sling.servlet.paths` / `@SlingServletPaths`).** Only the
-`read` subservice handles job data and membership; the `write` subservice is opened where a service
-stores console data, including its read methods — `QuarantineServiceImpl.list/read`,
+**No endpoint uses path-bound servlets (`sling.servlet.paths` / `@SlingServletPaths`).** Job data reads
+and actions run on the caller's request resolver; the `read` subservice is used for
+ownership/deployment profiles, readiness, and membership lookups. The `write` subservice is opened
+where a service stores console data, including its read methods — `QuarantineServiceImpl.list/read`,
 `SharedViewStoreImpl.list`, `ElevationServiceImpl.active/read`, `ActionRequestStoreImpl.find` and
 `SuccessDigestJobExecutor`. `DiagnosticsModel` opens all four only to prove their rights with
 `hasPermission` and writes nothing. New code opens resolvers through `ServiceResolvers`; the

@@ -1,3 +1,4 @@
+
 /**
  * Pinned jobs (#10): this browser's watch list, per instance. Pins are deliberately local —
  * the team handoff mechanism is shared views, and a server-side pin store would need its own
@@ -10,6 +11,7 @@ export interface PinEntry {
   state: string;
 }
 
+/** Bounded so pinned-job polls stay well under the server's per-user scan rate limit. */
 export const MAX_PINS = 20;
 
 export function pinsStorageKey(instanceId: string | undefined): string {

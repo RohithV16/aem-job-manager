@@ -168,11 +168,11 @@ entries; fill it in rather than deleting the sections.
   fragment into their own dispatcher configuration; it is not in the `all` package.
 
 CI on a pull request runs `sonarcloud.yml` and `e2e-mock.yml` (see [What must pass](#what-must-pass)).
-`.github/workflows/release.yml` is manual (`workflow_dispatch` with `bump`, optional `release_tag`
-to rebuild/publish an existing stable tag, and the `github_release` / `maven_central` checkboxes;
-Central auto-publishes when selected and credentials exist, and a `release_tag` rebuild requires
-`maven_central` — the workflow fails fast before the gate if only `github_release` is selected);
-`.github/workflows/beta.yml` cuts branch prereleases. Do not add a second plain full-build workflow.
+`.github/workflows/release.yml` is manual (`workflow_dispatch` with the required `bump` input and the
+`github_release` / `maven_central` checkboxes; at least one publish target is required, and Central
+auto-publishes when selected and credentials exist); `.github/workflows/beta.yml` cuts branch
+prereleases. Central backfill for an already-tagged version is out-of-band and cannot be driven by
+`release.yml`. Do not add a second plain full-build workflow.
 
 ## Do not
 

@@ -151,6 +151,16 @@ class ExplainModelAemContextTest {
     }
 
     @Test
+    void anUnsafeJobIdIsRefusedWith400BeforeCallingTheGate() {
+        ExplainModel model = request(Map.of("action", "STOP", "jobId", "1' or '1'='1"))
+                .adaptTo(ExplainModel.class);
+
+        assertEquals(400, context.response().getStatus());
+        assertEquals("INVALID_JOB_ID", ((Map<?, ?>) model.getData().get("error")).get("code"));
+        org.mockito.Mockito.verify(controlService, org.mockito.Mockito.never()).plan(any(), any());
+    }
+
+    @Test
     void aGateThatRefusesTheRequestItselfIsReportedNotGuessed() {
         when(controlService.plan(any(), any()))
                 .thenThrow(ApiException.badRequest("Unsupported action: EXPLODE"));

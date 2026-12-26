@@ -2,11 +2,11 @@ import type { Job } from '../api/types';
 import { stateLabel } from './format';
 
 /**
- * The change announcer (F3.7).
+ * The change announcer.
  *
  * A screen-reader user hears that jobs changed state at most once per thirty-second window: a
  * burst of changes becomes one sentence, and a change observed *inside* a closed window is not
- * folded into the baseline and lost — it is queued and announced with the next batch (L1).
+ * Folded into the baseline and lost — it is queued and announced with the next batch.
  *
  * Pure functions here; the DOM half is `components/LiveRegion.tsx`.
  */

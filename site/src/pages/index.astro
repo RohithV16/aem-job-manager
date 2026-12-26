@@ -13,7 +13,7 @@ const accessControlUrl = href('docs/security/access-control/');
 const auditTrailUrl = href('docs/security/audit-trail/');
 const notificationsUrl = href('docs/operations/notifications/');
 const apiUrl = href('docs/reference/api/');
-const changelogUrl = href('changelog/');
+const changelogUrl = href('docs/changelog/');
 const githubUrl = 'https://github.com/RohithV16/aem-job-manager';
 const releasesUrl = `${githubUrl}/releases`;
 const docsRepoUrl = `${githubUrl}/tree/main/docs`;
@@ -49,6 +49,7 @@ const heroFeatures = [
 const tourCards = [
   {
     image: docAsset('console/console-jobs.webp'),
+    alt: 'AEM Job Manager Jobs view with queue totals, scope and topic filters, state pills and keyset paging',
     title: 'Jobs and filters',
     blurb: 'Queue totals, scope and topic filters, state pills and keyset paging.',
     link: href('docs/getting-started/console/#jobs-view'),
@@ -56,6 +57,7 @@ const tourCards = [
   },
   {
     image: docAsset('console/console-job-popup.webp'),
+    alt: 'Job detail popup showing raw Sling state, PhaseLog progress cards, properties and requeue lineage',
     title: 'Job details and progress',
     blurb: 'Raw Sling state, PhaseLog progress, properties and requeue lineage.',
     link: href('docs/getting-started/console/#job-popup-and-full-page'),
@@ -63,6 +65,7 @@ const tourCards = [
   },
   {
     image: docAsset('console/console-trigger.webp'),
+    alt: 'Trigger job form with a catalog topic, typed parameter rows and a trigger reason',
     title: 'Trigger and retrigger',
     blurb: 'Create a job from a catalog topic or replay a previous job with its parameters.',
     link: href('docs/getting-started/console/#trigger-a-job-and-retrigger-with-the-same-parameters'),
@@ -70,10 +73,11 @@ const tourCards = [
   },
   {
     image: docAsset('console/console-audit-about-admin-poster.webp'),
+    alt: 'About view showing Your access, Readiness doctor, Console health, queue wait SLO and the start of Diagnostics',
     title: 'Audit, health and diagnostics',
-    blurb: 'Readiness, access attestation, diagnostics probes and the break-glass window.',
+    blurb: 'Readiness doctor, service-user probes, audit write health and effective settings.',
     link: href('docs/operations/operations/#diagnostics'),
-    linkLabel: 'Operations',
+    linkLabel: 'Diagnostics',
   },
 ];
 ---
@@ -124,8 +128,12 @@ const tourCards = [
         } catch (error) {
           stored = '';
         }
-        const theme = stored || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-        document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+        const mode = stored === 'light' || stored === 'dark' ? stored : 'auto';
+        const theme = mode === 'auto'
+          ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+          : mode;
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.themeMode = mode;
         const meta = document.getElementById('ajm-theme-color');
         if (meta) meta.setAttribute('content', theme === 'light' ? '#E7EEE7' : '#0B1B17');
       })();
@@ -147,14 +155,16 @@ const tourCards = [
           <a href={changelogUrl}>Changelog</a>
           <a href={githubUrl} target="_blank" rel="noopener">GitHub <Icon name="arrowUpRight" size={13} /></a>
         </nav>
-        <button class="landing-search" type="button" data-open-search aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" aria-controls="ajm-landing-search">
+        <button class="landing-search" type="button" data-open-search aria-label="Search docs" aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" aria-controls="ajm-landing-search">
           <Icon name="search" size={16} />
           <span>Search docs</span>
           <kbd class="mono" aria-hidden="true" data-search-kbd>⌘K</kbd>
         </button>
-        <button class="landing-theme" type="button" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme">
+        <button class="landing-theme" type="button" data-theme-toggle aria-label="Theme: Auto — switch to light theme" title="Theme: Auto — switch to light theme">
           <span class="theme-icon theme-icon--moon"><Icon name="moon" size={16} /></span>
           <span class="theme-icon theme-icon--sun"><Icon name="sun" size={16} /></span>
+          <span class="theme-icon theme-icon--auto"><Icon name="auto" size={16} /></span>
+          <span class="theme-mode-label mono" data-theme-label aria-hidden="true">Auto</span>
         </button>
         <span class="landing-license mono">Apache-2.0</span>
       </header>
@@ -168,7 +178,7 @@ const tourCards = [
             <h1 id="hero-title">See every Sling job, know why it is stuck, <span class="hero-marked">and act on it.</span></h1>
             <p class="hero-lede">Inspect, stop, retry, requeue and audit Apache Sling jobs on AEM as a Cloud Service — without SSH, JMX or the Felix console. Reads follow your configured roles. Every write is gated, audited, and off by default.</p>
             <div class="hero-actions">
-              <a class="btn-stamp" href="#install">
+              <a class="btn-stamp" href="#install" data-impeccable-ignore="hard-offset-shadow">
                 <span>Install AEM Job Manager</span>
                 <Icon name="arrowDown" size={18} />
               </a>
@@ -181,6 +191,7 @@ const tourCards = [
                 <Icon name="copy" size={14} /><span data-copy-label>Copy</span>
               </button>
             </div>
+            <p class="hero-code-note mono">Resolves the latest tagged GitHub Release; pin with <code>-v 1.1.3</code>.</p>
             <div class="hero-proof">
               {heroFeatures.map((item) => (
                 <div class="hero-proof-item">
@@ -215,7 +226,6 @@ const tourCards = [
           <div class="gate-intro">
             <h2 id="why-title">Built for the moment a job is stuck — and the audit that follows.</h2>
             <p>AEM Job Manager is a narrow control surface over Sling jobs, not a scheduler and not a replacement for the Sling JobManager. It runs on the author tier and gives operators and developers one place to inspect failures, act safely, and prove what changed.</p>
-            <p class="section-side-note">No SSH, JMX or Felix console required. Every action is permission-checked, CSRF-guarded and write-ahead audited; writes stay off until you deliberately enable them.</p>
             <div class="gate-stamp" aria-hidden="true">
               <span class="gate-stamp-top mono">Deployment</span>
               <strong>Author<br />only</strong>
@@ -240,7 +250,7 @@ const tourCards = [
           <div class="proof-grid embed-grid">
             <article class="proof-figure">
               <div class="proof-frame">
-                <div class="proof-frame-bar mono"><b>Option 1 — Cloud Manager dependency</b><span>Maven Central</span></div>
+                <div class="proof-frame-bar mono"><b>Option 1 — Cloud Manager dependency</b><span>Maven Central · 1.1.1</span></div>
                 <div class="install-card-code">
                   <span class="mono install-prompt" aria-hidden="true">›</span>
                   <code>{mavenDependency}</code>
@@ -249,7 +259,7 @@ const tourCards = [
                   </button>
                 </div>
               </div>
-              <figcaption>Embed the installable <code>all</code> zip in your project's <code>all</code> module (dependency plus FileVault <code>&lt;embedded&gt;</code>; see the <a href={installUrl}>install guide</a>). Maven Central can lag <a href={releasesUrl} target="_blank" rel="noopener">GitHub Releases</a>; the snippet shows the latest Central release.</figcaption>
+              <figcaption>Embed the installable <code>all</code> zip in your project's <code>all</code> module (dependency plus FileVault <code>&lt;embedded&gt;</code>; see the <a href={installUrl}>install guide</a>). This pins the latest Maven Central release (1.1.1); Maven Central can lag <a href={releasesUrl} target="_blank" rel="noopener">GitHub Releases</a>, where the latest release is 1.1.3.</figcaption>
             </article>
             <article class="proof-figure">
               <div class="proof-frame">
@@ -268,19 +278,49 @@ const tourCards = [
           <p class="section-side-note">Option 3 — download the <code>all</code> zip from <a href={releasesUrl} target="_blank" rel="noopener">GitHub Releases</a> and upload it in <strong>Tools → Deployment → Packages</strong>. See the <a href={installUrl}>full checklist</a> and the <a href={href('docs/getting-started/configuration/')}>configuration reference</a>.</p>
         </section>
 
+        <section class="notifications-section" id="notifications" aria-labelledby="notifications-title">
+          <div class="notifications-inner">
+            <div class="notifications-copy">
+              <h2 id="notifications-title">Know when a job fails — with the evidence attached.</h2>
+              <p>One capped outbound pipeline with audited delivery outcomes carries failure alerts, write-operation notices and an optional success digest to email, Slack and Teams. Failure emails attach a redacted <code>.txt</code> log; chat channels receive a fixed 10-line redacted excerpt and a console link when configured.</p>
+              <div class="notif-actions">
+                <a class="btn-stamp btn-stamp--small" href={notificationsUrl} data-impeccable-ignore="hard-offset-shadow"><span>Read the notifications guide</span><Icon name="arrowRight" size={16} /></a>
+                <a class="btn-text" href={href('docs/getting-started/configuration/#outbound-notifications')}>Configuration keys <Icon name="arrowRight" size={16} /></a>
+              </div>
+            </div>
+            <div class="notif-board" role="note" aria-label="Notification pipeline summary">
+              <div class="notif-board-head mono"><b>Outbound relay</b><span>One pipeline · three event classes</span></div>
+              <div class="notif-events">
+                <div class="notif-event"><span class="notif-tag mono">Immediate</span><b>Failures</b><p><code>JOB_FAILED</code> and failed action batches · <code>relayNotifyFailures</code> (default on). Redacted <code>.txt</code> log attached to failure emails.</p></div>
+                <div class="notif-event"><span class="notif-tag mono">Immediate</span><b>Operations</b><p>Applied or skipped actions, triggers, elevation and redrive · <code>relayNotifyOperations</code> (default on).</p></div>
+                <div class="notif-event"><span class="notif-tag mono">Cron digest</span><b>Successes</b><p>Grouped newly succeeded jobs; counts as one notification · <code>relayNotifySuccesses</code> (default off, needs <code>relaySuccessCron</code>).</p></div>
+              </div>
+              <div class="notif-flow mono">
+                <Icon name="stamp" size={16} />
+                <span class="notif-stage">Queue event</span>
+                <span class="notif-stage">Redact &amp; cap</span>
+                <span class="notif-stage notif-stage--accent">Email · Slack · Teams</span>
+              </div>
+              <div class="notif-facts">
+                <div><span class="mono">Caps</span><b>64 KB text, 10 job lines per message, 256 KB redacted attachment, 30 per rolling hour per budget, 100-item queue.</b></div>
+                <div><span class="mono">Proof</span><b>Delivery outcomes are audited; hidden and out-of-scope topics are suppressed.</b></div>
+              </div>
+              <div class="notif-board-foot mono">Defaults: enabled · failures on · operations on · digest off · email when recipients are set; Slack/Teams when webhooks are set</div>
+            </div>
+          </div>
+        </section>
+
         <section class="capabilities" id="tour" aria-labelledby="tour-title">
           <div class="section-heading section-heading--split">
             <div>
               <h2 id="tour-title">What you get in the console.</h2>
             </div>
-            <p class="section-side-note">Real screenshots from the repository, each linked to the guide that keeps it current.</p>
+            <p class="section-side-note">Illustrative demo instance with sample data; each view links to the guide that keeps it current.</p>
           </div>
           <div class="capability-grid">
             {tourCards.map((card) => (
               <article class="capability-item">
-                <a href={card.link} aria-label={card.linkLabel}>
-                  <img src={card.image} alt="" loading="lazy" decoding="async" width="640" height="400" />
-                </a>
+                <img src={card.image} alt={card.alt} loading="lazy" decoding="async" width="640" height="400" />
                 <h3>{card.title}</h3>
                 <p>{card.blurb}</p>
                 <a href={card.link}>Read {card.linkLabel} <Icon name="arrowRight" size={14} /></a>
@@ -294,8 +334,10 @@ const tourCards = [
             <h2 id="gate-title">A write does not happen until every gate says yes.</h2>
             <p>The console cannot render a button the endpoint would refuse: each job carries the same <code>allowedActions</code> and <code>blockedReasons</code> that the write path re-evaluates. When <code>readOnlyMode</code> is on, whole capabilities are false whatever the role.</p>
           </div>
+          <div class="gate-phase">
+            <h3 class="mono">Who may act</h3>
           <ol class="gate-steps">
-            {gates.map((gate) => (
+              {gates.slice(0, 3).map((gate) => (
               <li>
                 <span class="gate-num mono">{gate.n}</span>
                 <div>
@@ -305,6 +347,21 @@ const tourCards = [
               </li>
             ))}
           </ol>
+          </div>
+          <div class="gate-phase">
+            <h3 class="mono">How it commits</h3>
+            <ol class="gate-steps">
+              {gates.slice(3).map((gate) => (
+                <li>
+                  <span class="gate-num mono">{gate.n}</span>
+                  <div>
+                    <b>{gate.title}</b>
+                    <p>{gate.text}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
           <div class="proof-grid">
             <figure class="proof-figure">
               <div class="proof-frame">
@@ -325,7 +382,6 @@ const tourCards = [
               <div class="install-card-links">
                 <a class="btn-text" href={accessControlUrl}>Access control <Icon name="arrowRight" size={16} /></a>
                 <a class="btn-text" href={auditTrailUrl}>Audit trail <Icon name="arrowRight" size={16} /></a>
-                <a class="btn-text" href={notificationsUrl}>Notifications <Icon name="arrowRight" size={16} /></a>
                 <a class="btn-text" href={architectureUrl}>Architecture <Icon name="arrowRight" size={16} /></a>
               </div>
             </div>
@@ -350,16 +406,15 @@ const tourCards = [
             <a href={architectureUrl}>Architecture</a>
             <a href={accessControlUrl}>Security</a>
             <a href={href('docs/operations/operations/')}>Operations</a>
-            <a href={apiUrl}>Reference</a>
+            <a href={apiUrl}>HTTP API reference</a>
           </div>
           <div class="footer-col">
             <h3 class="mono">Resources</h3>
-            <a href={apiUrl}>HTTP API</a>
             <a href={changelogUrl}>Changelog</a>
             <a href={githubUrl} target="_blank" rel="noopener">GitHub <Icon name="external" size={13} /></a>
             <a href={releasesUrl} target="_blank" rel="noopener">Releases <Icon name="external" size={13} /></a>
             <a href={mavenUrl} target="_blank" rel="noopener">Maven Central <Icon name="external" size={13} /></a>
-            <a href={mvnRepositoryUrl} target="_blank" rel="noopener">Maven Repository <Icon name="external" size={13} /></a>
+            <a href={mvnRepositoryUrl} target="_blank" rel="noopener">mvnrepository.com mirror <Icon name="external" size={13} /></a>
             <a href={href('llms.txt')}>llms.txt</a>
           </div>
           <div class="footer-col">
@@ -382,12 +437,12 @@ const tourCards = [
     <dialog class="landing-search-dialog" id="ajm-landing-search" data-pagefind-url={href('pagefind/pagefind.js')} data-docs-url={docHome} aria-label="Search documentation">
       <div class="landing-search-head">
         <Icon name="search" size={18} />
-        <input type="search" data-search-input placeholder="Search docs, configuration, notifications…" autocomplete="off" spellcheck="false" aria-label="Search documentation" />
+        <input type="search" data-search-input role="combobox" aria-expanded="false" aria-controls="ajm-landing-search-results" aria-autocomplete="list" placeholder="Search docs, configuration, notifications…" autocomplete="off" spellcheck="false" aria-label="Search documentation" />
         <button type="button" class="landing-search-close mono" data-close-search aria-label="Close search">Esc</button>
       </div>
       <div class="landing-search-body">
         <p class="landing-search-status mono" data-search-status aria-live="polite">Type to search all documentation pages.</p>
-        <ul class="landing-search-results" data-search-results></ul>
+        <ul class="landing-search-results" id="ajm-landing-search-results" role="listbox" aria-label="Search results" data-search-results></ul>
       </div>
     </dialog>
 

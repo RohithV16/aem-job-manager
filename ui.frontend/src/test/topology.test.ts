@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Meta } from '../api/types';
-import { environmentBanner, isMutable, linkEnabled, linkReason, profileLabel, readinessTone } from '../lib/topology';
+import {
+  environmentBanner, isMutable, linkEnabled, linkHref, linkReason, profileLabel,
+  readinessTone, safeToolHref,
+} from '../lib/topology';
 
 function meta(overrides: Partial<Meta> = {}): Meta {
   return {
@@ -32,7 +35,7 @@ const aemaacs = {
   },
 };
 
-describe('topology descriptor (F5.2)', () => {
+describe('topology descriptor', () => {
   it('hides every instance-admin link on AEMaaCS instead of rendering a 403', () => {
     const value = meta({ topology: aemaacs });
     expect(linkEnabled(value, 'osgiConsole')).toBe(false);
@@ -60,7 +63,26 @@ describe('topology descriptor (F5.2)', () => {
   });
 });
 
-describe('environment identity (F5.3)', () => {
+describe('topology link validation', () => {
+  it('rejects unsafe schemes, authority smuggling, backslashes and control characters', () => {
+    for (const bad of [
+      'javascript:alert(1)', '//evil.example.test/x', '/\\evil.example.test/x',
+      '/system\\console', '/system/console\n', 'https://other.example.test/x',
+    ]) {
+      expect(safeToolHref(bad), bad).toBeNull();
+    }
+    expect(safeToolHref('/system/console/bundles')).toBe('/system/console/bundles');
+  });
+
+  it('falls back when the descriptor href is unsafe', () => {
+    const value = meta({
+      topology: { ...aemaacs, links: { osgiConsole: { enabled: true, href: 'javascript:alert(1)' } } },
+    } as never);
+    expect(linkHref(value, 'osgiConsole', '/system/console/bundles')).toBe('/system/console/bundles');
+  });
+});
+
+describe('environment identity', () => {
   it('raises the banner only for a literal placeholder', () => {
     expect(environmentBanner(meta())).toBeNull();
     expect(environmentBanner(meta({
@@ -72,7 +94,7 @@ describe('environment identity (F5.3)', () => {
   });
 });
 
-describe('readiness tone (F5.1)', () => {
+describe('readiness tone', () => {
   it('reports the worst row and never guesses when the report is absent', () => {
     expect(readinessTone(undefined)).toBe('unknown');
     expect(readinessTone({ status: 'PASS', fail: 0, warn: 0, generatedAt: '', checks: [] })).toBe('pass');

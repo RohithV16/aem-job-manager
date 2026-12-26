@@ -1,5 +1,6 @@
+
 /**
- * Clipboard writes that cannot throw (M8).
+ * Clipboard writes that cannot throw.
  *
  * `navigator.clipboard` only exists in a secure context. The caller gets a boolean instead of a
  * rejection so it can show the URL as selectable text when copy is unavailable.

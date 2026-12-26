@@ -13,6 +13,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -21,7 +22,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F6.2: the client may suggest a correlation id, but only in a safe, bounded form; the log line
+ * The client may suggest a correlation id, but only in a safe, bounded form; the log line
  * must stay valid JSON and carry no request input beyond the path and the id.
  */
 @SuppressWarnings("java:S5778")
@@ -49,20 +50,35 @@ class RequestCorrelationTest {
     }
 
     @Test
-    void anUnsafeHeaderIsReplacedByAGeneratedUuid() {
+    void anUnsafeHeaderIsIgnoredAndTheServerIdIsAlwaysAUuid() {
         SlingHttpServletRequest request = mock(SlingHttpServletRequest.class);
         when(request.getHeader(RequestCorrelation.HEADER)).thenReturn("../../etc");
         String id = RequestCorrelation.resolve(request);
         assertNotNull(id);
         assertTrue(id.matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
                 "a rejected client value must not be echoed: " + id);
+        assertNull(RequestCorrelation.clientRequestId(request));
     }
 
     @Test
-    void aSafeHeaderIsEchoed() {
+    void aSafeClientHeaderIsPreservedSeparatelyNotUsedAsTheAuditRequestId() {
         SlingHttpServletRequest request = mock(SlingHttpServletRequest.class);
         when(request.getHeader(RequestCorrelation.HEADER)).thenReturn("trace-7f3a");
-        assertEquals("trace-7f3a", RequestCorrelation.resolve(request));
+        assertEquals("trace-7f3a", RequestCorrelation.clientRequestId(request));
+        String first = RequestCorrelation.resolve(request);
+        String second = RequestCorrelation.resolve(request);
+        assertTrue(first.matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"));
+        assertNotEquals(first, second, "every request gets a server-generated id");
+    }
+
+    @Test
+    void stampingKeepsTheClientTraceInItsOwnMetadataField() {
+        SlingHttpServletRequest request = mock(SlingHttpServletRequest.class);
+        when(request.getAttribute(RequestCorrelation.ATTRIBUTE)).thenReturn("server-uuid");
+        when(request.getAttribute(RequestCorrelation.CLIENT_ATTRIBUTE)).thenReturn("trace-7f3a");
+        Map<String, String> stamped = RequestCorrelation.stamp(request, Map.of("tier", "author"));
+        assertEquals("server-uuid", stamped.get("requestId"));
+        assertEquals("trace-7f3a", stamped.get("clientRequestId"));
     }
 
     @Test
@@ -97,7 +113,7 @@ class RequestCorrelationTest {
 
     @Test
     void aCsvRequestIsLabelledExportEvenThoughItSharesTheReadResourceType() {
-        // P6-13: /api/list.csv binds to the list resource type, so the path-derived label was
+        // /api/list.csv binds to the list resource type, so the path-derived label was
         // "list" and the export bucket could never be incremented.
         SlingHttpServletRequest request = mock(SlingHttpServletRequest.class);
         RequestPathInfo pathInfo = mock(RequestPathInfo.class);

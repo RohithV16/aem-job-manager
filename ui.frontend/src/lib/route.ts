@@ -5,7 +5,7 @@ import {
 import { VIEW_KEY, readStored, writeStored } from './storage';
 
 /**
- * The route (F3.1, G6.1).
+ * The route.
  *
  * One object owns every piece of navigation state the console has: the tab, the
  * job filters, the open job and a named triage view.
@@ -198,11 +198,6 @@ export function sameFilters(a: Filters, b: Filters): boolean {
   return filtersToQuery(a) === filtersToQuery(b);
 }
 
-/** True when two filter states differ only in the free-text query — i.e. typing. */
-export function filtersEqualExceptQuery(a: Filters, b: Filters): boolean {
-  return sameFilters({ ...a, q: '' }, { ...b, q: '' });
-}
-
 export function sameRoute(a: RouteState, b: RouteState): boolean {
   return a.tab === b.tab && a.jobId === b.jobId && a.view === b.view && sameFilters(a.filters, b.filters);
 }
@@ -218,9 +213,11 @@ export interface TableReturn {
   scrollTop: number;
 }
 
-/** Where the table scroller has to sit for row `index` to be at the top is not modelled here:
+/**
+ * Where the table scroller has to sit for row `index` to be at the top is not modelled here:
  *  the virtualizer owns the offset (`scrollToIndex`), and a second copy of the arithmetic was a
- *  maintenance trap (L4). */
+ * maintenance hazard.
+ */
 
 export function captureTableReturn(jobId: string | null, index: number, scrollTop: number): TableReturn {
   return {

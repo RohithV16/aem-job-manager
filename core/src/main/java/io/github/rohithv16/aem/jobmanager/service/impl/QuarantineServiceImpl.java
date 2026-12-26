@@ -9,6 +9,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.util.FailureFingerprint;
 import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
@@ -28,12 +29,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 
 /**
  * JCR-backed failure quarantine.
@@ -278,8 +282,8 @@ public class QuarantineServiceImpl implements QuarantineService {
                 LOG.debug("Unable to read property {} of job {}", name, job.getId(), exception);
             }
         }
-        // Phase 9 (Gap #5) plus SEC-07: the operator's patterns and built-in rule are applied
-        // here, strings are scrubbed for inline credentials, and primitive types/arrays/dates keep
+        // The operator's patterns and built-in rule are applied here, strings are scrubbed for
+        // inline credentials, and primitive types/arrays/dates keep
         // their type through the JSON round-trip instead of being stringified for redrive.
         JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(raw, MAX_PROPERTY_BYTES,
                 settings == null ? null : settings.redactPropertyPatterns());
@@ -314,6 +318,17 @@ public class QuarantineServiceImpl implements QuarantineService {
 
     @Override
     public int sweep() {
+        return sweep(null);
+    }
+
+    /**
+     * Sweep with an optional cancellation predicate: the listener's daemon checks it
+     * before every query, capture and commit so a redeploy cannot keep writing after deactivation.
+     */
+    public int sweep(BooleanSupplier cancelled) {
+        if (cancelled != null && cancelled.getAsBoolean()) {
+            return 0;
+        }
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return 0;
@@ -322,6 +337,9 @@ public class QuarantineServiceImpl implements QuarantineService {
         try {
             for (JobManager.QueryType type : List.of(JobManager.QueryType.ERROR,
                     JobManager.QueryType.GIVEN_UP, JobManager.QueryType.DROPPED)) {
+                if (cancelled != null && cancelled.getAsBoolean()) {
+                    break;
+                }
                 java.util.Collection<Job> jobs;
                 try {
                     jobs = find(type);
@@ -338,6 +356,9 @@ public class QuarantineServiceImpl implements QuarantineService {
                             + "unquarantined", SWEEP_LIMIT, type);
                 }
                 for (Job job : jobs) {
+                    if (cancelled != null && cancelled.getAsBoolean()) {
+                        break;
+                    }
                     // target() enforces the topic scope and terminal-failure check before any parse.
                     CaptureTarget target = target(job);
                     if (target == null) {
@@ -354,10 +375,12 @@ public class QuarantineServiceImpl implements QuarantineService {
                     }
                 }
             }
+            if (cancelled == null || !cancelled.getAsBoolean()) {
             try {
-                evictOn(resolver);
+                    evictOn(resolver, cancelled);
             } catch (RuntimeException exception) {
                 LOG.warn("Quarantine eviction after sweep failed", exception);
+                }
             }
         } finally {
             closeQuietly(resolver);
@@ -487,15 +510,25 @@ public class QuarantineServiceImpl implements QuarantineService {
 
     @Override
     public JobDtos.QuarantineRecord read(String id) {
-        return readRecord(id, false);
+        return readRecord(id, false, null);
+    }
+
+    /**
+     * Scoped read for a caller with topic restrictions: an out-of-scope id returns the exact same
+     * 404 as an absent id, so a scoped operator cannot use redrive to probe whether a record on
+     * another team's topic exists.
+     */
+    public JobDtos.QuarantineRecord read(String id, JobDtos.Capabilities capabilities) {
+        return readRecord(id, false, capabilities);
     }
 
     @Override
     public JobDtos.QuarantineRecord readForRedaction(String id) {
-        return readRecord(id, true);
+        return readRecord(id, true, null);
     }
 
-    private JobDtos.QuarantineRecord readRecord(String id, boolean includeHidden) {
+    private JobDtos.QuarantineRecord readRecord(String id, boolean includeHidden,
+                                                JobDtos.Capabilities capabilities) {
         requireId(id);
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
@@ -515,7 +548,9 @@ public class QuarantineServiceImpl implements QuarantineService {
             // the action path gives for a hidden job - not found, not forbidden - because the
             // console was told the topic does not exist here. Redaction uses readForRedaction so
             // evidence captured before a topic was hidden can still be blanked by id.
-            if (!includeHidden && isHidden(entry.topic())) {
+            if (!includeHidden && (isHidden(entry.topic())
+                    || (capabilities != null
+                        && !TopicPolicy.allows(capabilities.topicPrefixes(), entry.topic())))) {
                 throw ApiException.notFound(RECORD_NOT_FOUND);
             }
             return entry;
@@ -560,7 +595,8 @@ public class QuarantineServiceImpl implements QuarantineService {
                     "This record was stored with redacted or omitted properties, so it cannot be "
                             + "redriven faithfully. Re-run the source pipeline instead.");
         }
-        if (key != null && !claimIdempotent(key, id)) {
+        String owner = key == null ? null : claimIdempotent(key, id);
+        if (key != null && owner == null) {
             // Lost a concurrent claim race. If the winner completed, replay it; otherwise
             // refuse rather than creating a second job.
             JobDtos.RedriveResponse replayed = findIdempotent(key, id, entry.topic());
@@ -572,8 +608,13 @@ public class QuarantineServiceImpl implements QuarantineService {
         }
         Map<String, Object> properties = new LinkedHashMap<>();
         // Types decoded from the typed payload (numbers, booleans, dates, arrays) are passed
-        // through unchanged; only the stored display text was ever a string.
-        entry.properties().forEach(properties::put);
+        // through unchanged; console-internal lineage/recovery stamps of the failed source are
+            // stripped so they cannot leak onto this derived job.
+        entry.properties().forEach((name, value) -> {
+            if (!AjmProperties.isPlatformKey(name)) {
+                properties.put(name, value);
+            }
+        });
         properties.put("ajm:requeuedFrom", entry.jobId());
         properties.put("ajm:requeuedBy", actor == null ? UNKNOWN : actor);
         properties.put("ajm:requeuedAt", Instant.now().toString());
@@ -602,7 +643,7 @@ public class QuarantineServiceImpl implements QuarantineService {
                 entry.topic(), "REDRIVEN", "A new job was created from the quarantined payload.");
         // Persist the created job id before the secondary quarantine marker, shrinking the window
         // in which a crash could leave an in-progress claim without a replayable job id.
-        if (key != null && !completeIdempotent(key, id, response)) {
+        if (key != null && !completeIdempotent(key, id, response, owner)) {
             throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
                     "The job was created (" + created.getId() + ") but its progress could not be "
                             + "recorded. Retry with the same requestId: it will return this job "
@@ -732,42 +773,44 @@ public class QuarantineServiceImpl implements QuarantineService {
         return null;
     }
 
-    /** Atomically claims the idempotency node before a job is created, closing the TOCTOU window. */
-    private boolean claimIdempotent(String requestId, String id) {
+    /**
+     * Atomically claims the idempotency node before a job is created, closing the TOCTOU window.
+     *
+     * <p>A stale claim is transferred by committing a fresh {@code claimOwner} + {@code claimLease}
+     * and re-reading the node to verify ownership; two concurrent reclaims cannot both win. Returns
+     * the winning owner token, or null when the key is held by a live/incomplete claim.</p>
+     */
+    private String claimIdempotent(String requestId, String id) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
                     "The redrive request could not be recorded, so nothing was redriven.");
         }
+        String name = idempotencyName(requestId);
+        String path = idempotencyPath() + "/" + name;
+        String owner = ClaimService.newOwner();
         try {
             Resource parent = ensurePath(resolver, idempotencyPath());
-            String name = idempotencyName(requestId);
-            Resource existing = resolver.getResource(idempotencyPath() + "/" + name);
+            Resource existing = resolver.getResource(path);
             if (existing != null) {
                 ValueMap values = existing.getValueMap();
                 String storedQuarantine = values.get("quarantineId", String.class);
                 if (storedQuarantine != null && !storedQuarantine.equals(id)) {
-                    return false;
+                    return null;
                 }
                 if (values.get(KEY_JOB_ID, String.class) != null) {
-                    return false;
+                    return null;
                 }
                 String status = values.get("status", String.class);
-                java.util.Date created = values.get("created", java.util.Date.class);
-                boolean stale = "IN_PROGRESS".equals(status) && created != null
-                        && System.currentTimeMillis() - created.getTime() > STALE_CLAIM_MS;
-                if (!stale) {
-                    return false;
+                        // A claim with no status is not ours to reclaim (e.g. a partial legacy record).
+                if (!"IN_PROGRESS".equals(status)
+                        || !ClaimService.isStale(values, STALE_CLAIM_MS)) {
+                    return null;
                 }
-                ModifiableValueMap reclaim = existing.adaptTo(ModifiableValueMap.class);
-                if (reclaim == null) {
-                    throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
-                            "The redrive request could not be recorded, so nothing was redriven.");
-                }
+                Map<String, Object> reclaim = new LinkedHashMap<>();
                 reclaim.put("status", "IN_PROGRESS");
                 reclaim.put("created", java.util.Date.from(Instant.now()));
-                resolver.commit();
-                return true;
+                return ClaimService.reclaim(resolver, path, existing, owner, reclaim) ? owner : null;
             }
             Map<String, Object> stored = new LinkedHashMap<>();
             stored.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
@@ -775,9 +818,8 @@ public class QuarantineServiceImpl implements QuarantineService {
             stored.put("status", "IN_PROGRESS");
             stored.put("quarantineId", id);
             stored.put("created", java.util.Date.from(Instant.now()));
-            resolver.create(parent, name, stored);
-            resolver.commit();
-            return true;
+            return ClaimService.create(resolver, path, () -> parent, name, stored, owner)
+                    ? owner : null;
         } catch (Exception exception) {
             LOG.warn("Unable to claim redrive request {}", requestId, exception);
             try {
@@ -794,6 +836,15 @@ public class QuarantineServiceImpl implements QuarantineService {
 
     private boolean completeIdempotent(String requestId, String id,
                                        JobDtos.RedriveResponse response) {
+        return completeIdempotent(requestId, id, response, null);
+    }
+
+                                       /** Persists the created jobId in the claim node itself so recovery needs no 9x1000 scans. */
+    private boolean completeIdempotent(String requestId, String id,
+                                       JobDtos.RedriveResponse response, String owner) {
+        if (response == null || response.jobId() == null) {
+            return false;
+        }
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return false;
@@ -802,6 +853,10 @@ public class QuarantineServiceImpl implements QuarantineService {
             Resource node = resolver.getResource(idempotencyPath() + "/"
                     + idempotencyName(requestId));
             if (node == null) {
+                return false;
+            }
+            if (owner != null && !ClaimService.isOwnedBy(node.getValueMap(), owner)) {
+                LOG.warn("Redrive request {} is no longer owned by this caller", requestId);
                 return false;
             }
             ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
@@ -921,7 +976,7 @@ public class QuarantineServiceImpl implements QuarantineService {
         }
     }
 
-    // --- redaction (F7.3) -----------------------------------------------------------------------
+    // --- redaction -----------------------------------------------------------------------
 
     /**
      * Overwrites the stored copy in place. The payload is a single JSON property, so "redacting" a
@@ -977,7 +1032,11 @@ public class QuarantineServiceImpl implements QuarantineService {
         if (values == null) {
             throw ApiException.unavailable("The quarantine record cannot be modified.");
         }
-        values.put(KEY_PAYLOAD, Json.MAPPER.writeValueAsString(payload));
+        String rewritten = Json.MAPPER.writeValueAsString(payload);
+        values.put(KEY_PAYLOAD, rewritten);
+        // the stored byte ceiling and diagnostics use KEY_BYTES, so a smaller redacted
+        // payload must update it in the same commit or size estimates stay permanently inflated.
+        values.put(KEY_BYTES, (long) rewritten.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
         values.put(KEY_REDACTED_AT, java.util.Date.from(Instant.now()));
         values.put("redactedBy", actor == null ? UNKNOWN : actor);
         values.put("redactionReason", reason == null ? "" : reason);
@@ -1055,6 +1114,11 @@ public class QuarantineServiceImpl implements QuarantineService {
     }
 
     private void evictOn(ResourceResolver resolver) {
+        evictOn(resolver, null);
+    }
+
+        /** TTL first, then oldest-first, tolerating concurrent per-child deletes. */
+    private void evictOn(ResourceResolver resolver, BooleanSupplier cancelled) {
         try {
             Resource base = resolver.getResource(quarantinePath());
             if (base == null) {
@@ -1075,35 +1139,56 @@ public class QuarantineServiceImpl implements QuarantineService {
             java.util.Set<String> touchedGroups = new java.util.LinkedHashSet<>();
             int inBatch = 0;
             for (Resource child : all) {
+                if (cancelled != null && cancelled.getAsBoolean()) {
+                    break;
+                }
                 long captured = capturedMillis(child);
                 boolean expired = captured > 0 && captured < cutoff;
                 if (expired || total > ceiling) {
-                    total -= child.getValueMap().get(KEY_BYTES, 0L);
+                    long bytes = child.getValueMap().get(KEY_BYTES, 0L);
                     Resource parent = child.getParent();
+                    try {
+                        resolver.delete(child);
+                    } catch (RuntimeException exception) {
+                        // A concurrent capture/eviction/retention run may have removed this child
+                        // between the initial walk and the delete. Skip it without abandoning the
+                                // rest of the batch.
+                        LOG.debug("Quarantine record {} disappeared during eviction",
+                                child.getPath(), exception);
+                        continue;
+                    }
+                    total -= bytes;
                     if (parent != null) {
                         touchedGroups.add(parent.getPath());
                     }
-                    resolver.delete(child);
                     inBatch++;
                     if (inBatch >= EVICT_BATCH_SIZE) {
                         resolver.commit();
                         inBatch = 0;
+                        // Recompute at the batch boundary: the pre-commit snapshot cannot know
+                    // about concurrent writes or deletes on an active cluster.
+                        total = recomputeTotal(resolver);
                     }
                 }
             }
             if (inBatch > 0) {
                 resolver.commit();
             }
-            if (!touchedGroups.isEmpty()) {
+            if (!touchedGroups.isEmpty() && (cancelled == null || !cancelled.getAsBoolean())) {
                 // Prune fingerprint folders left empty by the deletions so the tree cannot grow
                 // empty parents indefinitely.
-                resolver.refresh();
+                ClaimService.refreshQuietly(resolver);
                 boolean pruned = false;
                 for (String groupPath : touchedGroups) {
                     Resource group = resolver.getResource(groupPath);
                     if (group != null && !group.getChildren().iterator().hasNext()) {
+                        try {
                         resolver.delete(group);
                         pruned = true;
+                        } catch (RuntimeException exception) {
+                            LOG.debug("Quarantine folder {} disappeared during pruning",
+                                    groupPath, exception);
+                        }
                     }
                 }
                 if (pruned) {
@@ -1114,6 +1199,21 @@ public class QuarantineServiceImpl implements QuarantineService {
             LOG.warn("Quarantine eviction failed", exception);
             revertQuietly(resolver);
         }
+    }
+
+    private long recomputeTotal(ResourceResolver resolver) {
+        ClaimService.refreshQuietly(resolver);
+        Resource base = resolver.getResource(quarantinePath());
+        if (base == null) {
+            return 0L;
+        }
+        long total = 0;
+        for (Resource group : base.getChildren()) {
+            for (Resource child : group.getChildren()) {
+                total += child.getValueMap().get(KEY_BYTES, 0L);
+            }
+        }
+        return total;
     }
 
     @Override
@@ -1351,13 +1451,31 @@ public class QuarantineServiceImpl implements QuarantineService {
     /**
      * The stack is whatever the progress log lines that look like stack frames or exception causes
      * contain; Sling does not expose the thrown exception, so this is the best evidence available.
+     * Every line is byte-capped <em>before</em> redaction so one enormous log line cannot make the
+     * quarantine worker OOM.
      */
     private static String stack(String[] log, String message) {
         StringBuilder builder = new StringBuilder();
+        long used = 0;
         if (isStackMessage(message)) {
-            builder.append(message);
+            used = appendStackEntry(builder, JobMapper.redactText(truncate(message, MAX_STACK_BYTES)), used);
         }
-        appendStackLines(builder, log);
+        if (log != null) {
+            for (String line : log) {
+                if (line == null) {
+                    continue;
+                }
+                String trimmed = line.trim();
+                if (!isStackLine(trimmed)) {
+                    continue;
+                }
+                String capped = truncate(trimmed, MAX_STACK_BYTES);
+                used = appendStackEntry(builder, JobMapper.redactText(capped), used);
+                if (used >= MAX_STACK_BYTES) {
+                    break;
+                }
+            }
+        }
         return builder.isEmpty() ? null : truncate(builder.toString(), MAX_STACK_BYTES);
     }
 
@@ -1366,44 +1484,56 @@ public class QuarantineServiceImpl implements QuarantineService {
                 && (message.contains("\n\tat ") || message.contains("Caused by"));
     }
 
-    private static void appendStackLines(StringBuilder builder, String[] log) {
-        if (log == null) {
-            return;
-        }
-        for (String line : log) {
-            if (line != null && isStackLine(line.trim())) {
-                appendLine(builder, JobMapper.redactText(line.trim()));
-            }
-        }
-    }
-
     private static boolean isStackLine(String trimmed) {
         return trimmed.startsWith("at ") || trimmed.startsWith("Caused by:")
                 || trimmed.contains("Exception:") || trimmed.contains("Error:");
     }
 
-    private static void appendLine(StringBuilder builder, String line) {
-        if (!builder.isEmpty()) {
+    private static long appendStackEntry(StringBuilder builder, String line, long used) {
+        if (used >= MAX_STACK_BYTES) {
+            return used;
+        }
+        int lineBytes = line.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        int separator = builder.isEmpty() ? 0 : 1;
+        if (used + separator + lineBytes > MAX_STACK_BYTES) {
+            return MAX_STACK_BYTES;
+        }
+        if (separator > 0) {
             builder.append('\n');
         }
         builder.append(line);
+        return used + separator + lineBytes;
     }
 
+        /** Bounded deque, newest-first collection, with each line capped before redaction. */
     private static String logTail(String[] log) {
         if (log == null || log.length == 0) {
             return null;
         }
-        StringBuilder builder = new StringBuilder();
-        for (int index = log.length - 1; index >= 0; index--) {
-            String line = log[index] == null ? "" : JobMapper.redactText(log[index]);
+        Deque<String> lines = new ArrayDeque<>();
+        long used = 0;
             // Collect a little more than the cap, then cut once, so a single enormous line still
             // leaves a truncated tail instead of an empty one.
-            if (builder.length() + line.length() > MAX_LOG_BYTES * 2) {
+        int budget = MAX_LOG_BYTES * 2;
+        for (int index = log.length - 1; index >= 0; index--) {
+            String raw = log[index] == null ? "" : log[index];
+            String capped = truncate(raw, MAX_LOG_BYTES);
+            String redacted = JobMapper.redactText(capped);
+            int bytes = redacted.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1;
+            if (used + bytes > budget) {
                 break;
             }
-            builder.insert(0, line + "\n");
+            lines.addFirst(redacted);
+            used += bytes;
         }
-        return builder.isEmpty() ? null : truncate(builder.toString().trim(), MAX_LOG_BYTES);
+        if (lines.isEmpty()) {
+            return null;
+        }
+        StringBuilder builder = new StringBuilder();
+        for (String line : lines) {
+            builder.append(line).append('\n');
+        }
+        return truncate(builder.toString().trim(), MAX_LOG_BYTES);
     }
 
     public static String truncate(String value, int maxBytes) {

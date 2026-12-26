@@ -37,6 +37,7 @@ WITH_TESTS="false"
 OFFLINE="false"
 CSRF_TOKEN=""
 COOKIE_JAR=""
+NETRC_FILE=""
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -158,8 +159,23 @@ require_tools() {
     fi
 }
 
+# Write a 0600 netrc file so credentials never appear in `curl` process arguments (`ps`).
+ensure_netrc() {
+    if [[ -n "$NETRC_FILE" && -f "$NETRC_FILE" ]]; then
+        return 0
+    fi
+    if [[ ! "$AEM_HOST" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        echo -e "${RED}Error: invalid AEM host '$AEM_HOST' (expected a host name, not a URL)${NC}" >&2
+        return 1
+    fi
+    NETRC_FILE="${WORK_DIR}/aem-netrc"
+    (umask 077; printf 'machine %s\nlogin %s\npassword %s\n' \
+        "$AEM_HOST" "$AEM_USER" "$AEM_PASSWORD" > "$NETRC_FILE")
+    chmod 600 "$NETRC_FILE"
+}
+
 check_aem_reachable() {
-    if curl -fsS --max-time 15 -u "${AEM_USER}:${AEM_PASSWORD}" \
+    if curl -fsS --max-time 15 --netrc-file "${NETRC_FILE}" \
         "${AEM_BASE}/system/status.json" > /dev/null 2>&1; then
         echo -e "${GREEN}AEM instance is reachable at ${AEM_BASE}${NC}"
         return 0
@@ -202,7 +218,7 @@ get_csrf_token() {
     fi
     local json
     COOKIE_JAR="${WORK_DIR}/aem-cookies.txt"
-    json="$(curl -fsS --max-time 20 -u "${AEM_USER}:${AEM_PASSWORD}" \
+    json="$(curl -fsS --max-time 20 --netrc-file "${NETRC_FILE}" \
         -c "${COOKIE_JAR}" "${AEM_BASE}/libs/granite/csrf/token.json" 2>/dev/null || true)"
     if [[ -z "$json" ]]; then
         echo -e "${YELLOW}Note: could not obtain a CSRF token${NC}"
@@ -229,7 +245,7 @@ delete_jcr_node() {
     fi
     local http_code
     http_code="$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' \
-        -u "${AEM_USER}:${AEM_PASSWORD}" -b "${COOKIE_JAR}" \
+        --netrc-file "${NETRC_FILE}" -b "${COOKIE_JAR}" \
         -H "CSRF-Token: ${CSRF_TOKEN}" -X POST \
         --data-urlencode ":operation=delete" \
         "${AEM_BASE}${node_path}" 2>/dev/null || true)"
@@ -251,7 +267,7 @@ delete_jcr_node() {
 
 package_paths() {
     local json
-    json="$(curl -fsS --max-time 30 -u "${AEM_USER}:${AEM_PASSWORD}" \
+    json="$(curl -fsS --max-time 30 --netrc-file "${NETRC_FILE}" \
         "${AEM_BASE}/crx/packmgr/list.jsp" 2>/dev/null || true)"
     if [[ -z "$json" ]]; then
         return 0
@@ -277,7 +293,7 @@ delete_previous_packages() {
         [[ -n "$package_path" ]] || continue
         echo -e "${YELLOW}Deleting package record: ${package_path##*/}${NC}"
         local result
-        result="$(curl -sS --max-time 60 -u "${AEM_USER}:${AEM_PASSWORD}" -X POST \
+        result="$(curl -sS --max-time 60 --netrc-file "${NETRC_FILE}" -X POST \
             "${AEM_BASE}/crx/packmgr/service/.json${package_path}?cmd=delete" 2>&1 || true)"
         if printf '%s' "$result" | grep -qE '"success"[[:space:]]*:[[:space:]]*true'; then
             echo -e "${GREEN}  deleted${NC}"
@@ -290,7 +306,7 @@ delete_previous_packages() {
 }
 
 bundle_entries() {
-    curl -fsS --max-time 30 -u "${AEM_USER}:${AEM_PASSWORD}" \
+    curl -fsS --max-time 30 --netrc-file "${NETRC_FILE}" \
         "${AEM_BASE}/system/console/bundles.json" 2>/dev/null || true
 }
 
@@ -318,7 +334,7 @@ wait_for_no_bundle() {
         fi
         sleep 2
     done
-    echo -e "${YELLOW}Warning: an old Job Manager bundle is still registered after 60 s${NC}"
+    echo -e "${RED}Error: an old Job Manager bundle is still registered after 60 s${NC}" >&2
     return 1
 }
 
@@ -351,14 +367,63 @@ sys.exit(0 if any(b.get("symbolicName") == name and b.get("version") == expected
 }
 
 clean_existing_install() {
+    # Fail closed if CSRF cannot be obtained: otherwise /apps/... deletions are silently skipped.
+    if ! get_csrf_token; then
+        echo -e "${RED}Error: cannot obtain CSRF token; refusing to clean the instance${NC}" >&2
+        return 1
+    fi
     echo -e "${BLUE}Removing existing Job Manager package records...${NC}"
     delete_previous_packages
 
     echo -e "${BLUE}Removing installed bundle, configuration files and console content...${NC}"
-    delete_jcr_node "/apps/aem-job-manager"
-    delete_jcr_node "/apps/aem-job-manager-packages"
+    delete_jcr_node "/apps/aem-job-manager" || return 1
+    delete_jcr_node "/apps/aem-job-manager-packages" || return 1
 
-    wait_for_no_bundle || true
+    wait_for_no_bundle
+}
+
+# Snapshot the installed package zips and node trees into WORK_DIR before mutating the instance,
+# so a failed clean/install can attempt a best-effort restore.
+snapshot_existing_install() {
+    local snapshot="${WORK_DIR}/snapshot"
+    mkdir -p "${snapshot}" "${snapshot}/local-zips"
+    local node_path
+    for node_path in "/etc/packages/${PACKAGE_GROUP}" "/apps/aem-job-manager" "/apps/aem-job-manager-packages"; do
+        curl -fsS --max-time 30 --netrc-file "${NETRC_FILE}" \
+            "${AEM_BASE}${node_path}.infinity.json" \
+            -o "${snapshot}/${node_path##*/}.json" 2>/dev/null || true
+    done
+    local pkg_path
+    while IFS= read -r pkg_path; do
+        [[ -n "$pkg_path" ]] || continue
+        curl -fsS --max-time 60 --netrc-file "${NETRC_FILE}" \
+            "${AEM_BASE}${pkg_path}" -o "${snapshot}/${pkg_path##*/}" 2>/dev/null || true
+    done < <(package_paths)
+    cp -p "${PROJECT_DIR}"/all/target/aem-job-manager.all-*.zip "${snapshot}/local-zips/" 2>/dev/null || true
+    echo -e "${BLUE}Snapshotted existing install state to ${snapshot}${NC}"
+}
+
+# Best-effort restore of a previously installed package zip after a failed deploy.
+restore_snapshot_on_failure() {
+    local snapshot="${WORK_DIR}/snapshot"
+    local zip zip_name restored_version restored="false"
+    for zip in "${snapshot}"/*.zip; do
+        [[ -f "$zip" ]] || continue
+        zip_name="${zip##*/}"
+        restored_version="${zip_name#aem-job-manager.all-}"
+        restored_version="${restored_version%.zip}"
+        echo -e "${YELLOW}Attempting best-effort restore from ${zip_name}${NC}"
+        if install_local_package "$zip" "${restored_version}"; then
+            restored="true"
+        else
+            echo -e "${YELLOW}Warning: could not restore ${zip##*/}; snapshot kept until script exits${NC}" >&2
+        fi
+    done
+    if [[ "$restored" == "true" ]]; then
+        echo -e "${YELLOW}Best-effort restore attempted; verify the instance state manually${NC}"
+    else
+        echo -e "${RED}No snapshot package could be restored; the instance may need manual recovery${NC}" >&2
+    fi
 }
 
 install_local_package() {
@@ -367,7 +432,7 @@ install_local_package() {
 
     echo -e "${BLUE}Uploading local package: ${package_zip##*/}${NC}"
     local upload_result
-    upload_result="$(curl -sS --max-time 180 -u "${AEM_USER}:${AEM_PASSWORD}" \
+    upload_result="$(curl -sS --max-time 180 --netrc-file "${NETRC_FILE}" \
         -F "package=@${package_zip}" \
         "${AEM_BASE}/crx/packmgr/service/.json/?cmd=upload" 2>&1 || true)"
     if ! printf '%s' "$upload_result" | grep -qE '"success"[[:space:]]*:[[:space:]]*true'; then
@@ -381,7 +446,7 @@ install_local_package() {
     local candidate="${AEM_BASE}/crx/packmgr/service/.json/etc/packages/${PACKAGE_GROUP}/${PACKAGE_NAME}-${version}.zip"
     echo -e "${BLUE}Installing package ${PACKAGE_NAME}-${version}...${NC}"
     local install_result
-    install_result="$(curl -sS --max-time 300 -u "${AEM_USER}:${AEM_PASSWORD}" -X POST \
+    install_result="$(curl -sS --max-time 300 --netrc-file "${NETRC_FILE}" -X POST \
         "${candidate}?cmd=install" 2>&1 || true)"
     if ! printf '%s' "$install_result" | grep -qE '"success"[[:space:]]*:[[:space:]]*true'; then
         echo -e "${RED}Package install failed${NC}"
@@ -397,7 +462,7 @@ verify_installed_package() {
     local deadline=$((SECONDS + 60))
     while (( SECONDS < deadline )); do
         local json
-        json="$(curl -fsS --max-time 30 -u "${AEM_USER}:${AEM_PASSWORD}" \
+        json="$(curl -fsS --max-time 30 --netrc-file "${NETRC_FILE}" \
             "${AEM_BASE}/crx/packmgr/list.jsp" 2>/dev/null || true)"
         if [[ -n "$json" ]] && printf '%s' "$json" | \
             PKG_NAME="${PACKAGE_NAME}" PKG_GROUP="${PACKAGE_GROUP}" PKG_VERSION="${version}" python3 -c '
@@ -426,13 +491,13 @@ sys.exit(1)
 verify_console() {
     local http_code
     http_code="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
-        -u "${AEM_USER}:${AEM_PASSWORD}" \
+        --netrc-file "${NETRC_FILE}" \
         "${AEM_BASE}/apps/aem-job-manager/content/dashboard.html" 2>/dev/null || true)"
     if [[ "${http_code}" == "200" ]]; then
         echo -e "${GREEN}Console reachable: ${AEM_BASE}/apps/aem-job-manager/content/dashboard.html${NC}"
         return 0
     fi
-    echo -e "${YELLOW}Warning: console returned HTTP ${http_code:-unknown}${NC}"
+    echo -e "${RED}Error: console returned HTTP ${http_code:-unknown}${NC}" >&2
     return 1
 }
 
@@ -451,7 +516,12 @@ main() {
     echo -e "Package:       ${GREEN}${PACKAGE_NAME}${NC}"
     echo ""
 
+    ensure_netrc || exit 1
     check_aem_reachable || exit 1
+    echo ""
+
+# Take the snapshot before the Maven build (which overwrites all/target) and before cleanup.
+    snapshot_existing_install
     echo ""
 
     local package_zip="${PROJECT_DIR}/all/target/${PACKAGE_NAME}-${version}.zip"
@@ -468,13 +538,21 @@ main() {
     echo -e "${GREEN}Local package ready: ${package_zip}${NC}"
     echo ""
 
-    clean_existing_install
+    if ! clean_existing_install; then
+        echo -e "${RED}Clean step failed; attempting best-effort restore${NC}" >&2
+        restore_snapshot_on_failure
+        exit 1
+    fi
     echo ""
 
-    install_local_package "${package_zip}" "${version}" || exit 1
-    verify_installed_package "${version}" || exit 1
-    wait_for_active_bundle "${version}" || exit 1
-    verify_console || true
+    if ! install_local_package "${package_zip}" "${version}" \
+        || ! verify_installed_package "${version}" \
+        || ! wait_for_active_bundle "${version}" \
+        || ! verify_console; then
+        echo -e "${RED}Deploy verification failed; attempting best-effort restore${NC}" >&2
+        restore_snapshot_on_failure
+        exit 1
+    fi
 
     echo ""
     echo -e "${BLUE}========================================${NC}"

@@ -12,6 +12,7 @@ import io.github.rohithv16.aem.jobmanager.audit.SinkRecord;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.jackrabbit.JcrConstants;
 import org.apache.sling.api.resource.Resource;
@@ -25,6 +26,7 @@ import org.osgi.service.component.annotations.ReferencePolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -32,8 +34,11 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * JCR-backed audit store under {@code /var/aem-job-manager/audit/yyyy/MM/dd}.
@@ -41,7 +46,7 @@ import java.util.UUID;
  * <p>Day buckets keep reads index-free and make retention a bounded recursive delete. Rows are
  * plain unstructured nodes: one record, one commit.</p>
  *
- * <p><b>F7.1.</b> Request-path service users ({@code read}, {@code write}) have no write access to
+ * <p>Request-path service users ({@code read}, {@code write}) have no write access to
  * the store. Appending a record uses the {@code audit} subservice, which is mapped append-only
  * (add child, node type management, set properties; no remove). Deleting an expired bucket uses
  * the {@code retention} subservice, so no code path that writes a record can also delete one.</p>
@@ -61,6 +66,16 @@ public class AuditServiceImpl implements AuditService {
     private static final String PATH_SEPARATOR = "/";
     private static final String UNKNOWN_LOWER = "unknown";
     private static final String UNKNOWN_UPPER = "UNKNOWN";
+    /** bound the serialized metadata property; larger values are dropped with a marker. */
+    private static final int MAX_METADATA_JSON_BYTES = 4000;
+    /** bound the number of rows scanned per query so CPU cannot grow without limit. */
+    private static final int MAX_SCANNED_ROWS = 250_000;
+            /** structured audit facts stay verbatim; all other metadata is free text. */
+    private static final Set<String> STRUCTURED_METADATA_KEYS = Set.of(
+            KEY_REQUEST_ID, "clientRequestId", "clientTraceId", "environment",
+            KEY_AUTHENTICATED_AS, KEY_EFFECTIVE_USER, "action", KEY_OUTCOME,
+            "impersonating", "impersonator", "impersonatorClaim", "tier",
+            "elevation", "elevationActor", "category", "transport");
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -68,21 +83,21 @@ public class AuditServiceImpl implements AuditService {
     @Reference
     private JobManagerSettings settings;
 
-    /** #205: the last durable-write outcome, surfaced by console health and diagnostics. */
+    /** the last durable-write outcome, surfaced by console health and diagnostics. */
     @Reference
     private AuditWriteHealth writeHealth;
 
-    /** F5.3/H4: stamped centrally so no audit producer can forget the environment. */
+    /** Stamped centrally so no audit producer can forget the environment. */
     @Reference
     private io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity environment;
 
-    /** F6.6: optional so a configuration that only wants the JCR store is unaffected. */
+    /** Optional so a configuration that only wants the JCR store is unaffected. */
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
     @SuppressWarnings("java:S3077")
     private volatile AuditSinkService sinks;
 
     /**
-     * P6-01: the durable store is the record of truth, so it alone decides whether a write may
+     * The durable store is the record of truth, so it alone decides whether a write may
      * proceed.
      *
      * <p>When {@code jcr} is configured (the shipped default), a failed commit returns {@code
@@ -101,7 +116,17 @@ public class AuditServiceImpl implements AuditService {
         if (event == null) {
             return false;
         }
-        event = withEnvironment(event);
+        // normalise the timestamp once, before both SinkRecord.of and writeJcr, so the
+        // NDJSON `created` and the JCR row's `created` can never disagree (1970 vs today).
+        long created = event.created() > 0 ? event.created() : System.currentTimeMillis();
+        if (event.created() != created) {
+            event = new AuditEvent(event.action(), event.actor(), event.role(), event.jobId(),
+                    event.topic(), event.outcome(), event.message(), event.remoteIp(),
+                    event.userAgent(), event.durationMs(), event.metadata(), created);
+        }
+        // scrub inline credentials from free text once, centrally, so JCR,
+        // NDJSON and CSV cannot diverge or leak secrets typed into a reason or exception message.
+        event = redactFreeText(withEnvironment(event));
         AuditSinkService fanout = sinks;
         boolean jcrEnabled;
         if (fanout != null) {
@@ -117,21 +142,71 @@ public class AuditServiceImpl implements AuditService {
         }
         SinkRecord sinkRecord = SinkRecord.of(event, tier(event));
         if (!jcrEnabled) {
-            // Sink-only deployment: the sink acknowledgement is the only record there is. Clear any
-            // snapshot from an earlier configuration so the health row does not keep a stale verdict.
+            // Sink-only deployment: strict acknowledgement from every enabled side sink is the
+            // only record there is. No durable store and no healthy sink is a FAIL for health.
             writeHealth.clear();
-            return fanout != null && fanout.deliver(sinkRecord);
+            if (fanout == null || !fanout.anyEnabledSideSink() || !fanout.deliver(sinkRecord)) {
+                writeHealth.recordFailure("No durable audit store and no healthy side sink "
+                        + "acknowledged the record.");
+                return false;
+            }
+            return true;
         }
         boolean jcrWritten = writeJcr(event);
         if (!jcrWritten) {
             return false;
         }
-        // Strictly after the durable commit. A sink that drops, throws, or times out is counted by
-        // the dispatcher; it can never turn a refused write into a pass.
-        if (fanout != null) {
-            fanout.deliver(sinkRecord);
+        // Strictly after the durable commit. Only record a gap marker when a side sink is actually
+        // enabled and fails delivery; JCR-only deployments have no side sink to diverge from.
+        if (fanout != null && fanout.anyEnabledSideSink() && !fanout.deliver(sinkRecord)) {
+            // Make the JCR/SIEM divergence visible with a durable gap marker, written
+            // directly through writeJcr so this can never recurse into deliver.
+            recordSinkGap(fanout, event, sinkRecord);
         }
         return true;
+    }
+
+    private static AuditEvent redactFreeText(AuditEvent event) {
+        String message = JobMapper.redactText(event.message());
+        Map<String, String> metadata = event.metadata();
+        Map<String, String> scrubbed = null;
+        if (metadata != null) {
+            scrubbed = new LinkedHashMap<>();
+            for (Map.Entry<String, String> entry : metadata.entrySet()) {
+                String key = entry.getKey();
+                String value = entry.getValue();
+                scrubbed.put(key, key != null && STRUCTURED_METADATA_KEYS.contains(key)
+                        ? value : JobMapper.redactText(value));
+            }
+        }
+        if (Objects.equals(message, event.message())
+                && (metadata == null || scrubbed.equals(metadata))) {
+            return event;
+        }
+        return new AuditEvent(event.action(), event.actor(), event.role(), event.jobId(),
+                event.topic(), event.outcome(), message, event.remoteIp(), event.userAgent(),
+                event.durationMs(), scrubbed, event.created());
+    }
+
+    private void recordSinkGap(AuditSinkService fanout, AuditEvent original, SinkRecord record) {
+        try {
+            Map<String, String> metadata = new LinkedHashMap<>();
+            metadata.put("failedSinks", String.join(",", fanout.failedSinkIds()));
+            metadata.put("originalAction", original.action());
+            if (record.requestId() != null && !record.requestId().isBlank()) {
+                metadata.put("originalRequestId", record.requestId());
+            }
+            String detail = "Side audit sink delivery failed; JCR and SIEM trails diverge: "
+                    + fanout.lastFailureSummary();
+            AuditEvent gap = withEnvironment(new AuditEvent("AUDIT_SINK_DROPPED", "system",
+                    "system", null, null, "ERROR", detail, null, null, 0L, metadata,
+                    System.currentTimeMillis()));
+            if (!writeJcr(gap)) {
+                LOG.warn("Unable to persist the durable gap marker for failed side sinks");
+            }
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to persist the durable gap marker for failed side sinks", exception);
+        }
     }
 
     /**
@@ -145,7 +220,7 @@ public class AuditServiceImpl implements AuditService {
                     event.action());
             return false;
         }
-        long created = event.created() > 0 ? event.created() : System.currentTimeMillis();
+        long created = event.created();
         LocalDate day = Instant.ofEpochMilli(created).atZone(AuditDates.zone()).toLocalDate();
         boolean retriedAfterBucketRace = false;
         try {
@@ -168,12 +243,12 @@ public class AuditServiceImpl implements AuditService {
                     put(properties, "remoteIp", event.remoteIp());
                     put(properties, "userAgent", event.userAgent());
                     properties.put("durationMs", Math.max(0, event.durationMs()));
-                    // F7.5: both identities are first-class, not only metadata, so the audit table
+                    // Both identities are first-class, not only metadata, so the audit table
                     // can render an impersonated write without parsing a blob.
                     put(properties, KEY_AUTHENTICATED_AS, metadata.get(KEY_AUTHENTICATED_AS));
                     put(properties, KEY_EFFECTIVE_USER, metadata.get(KEY_EFFECTIVE_USER));
                     if (!metadata.isEmpty()) {
-                        properties.put("metadata", Json.MAPPER.writeValueAsString(metadata));
+                        properties.put("metadata", boundedMetadataJson(metadata));
                         String requestId = metadata.get(KEY_REQUEST_ID);
                         if (requestId != null && !requestId.isBlank()) {
                             properties.put(KEY_REQUEST_ID, limit(requestId));
@@ -218,13 +293,77 @@ public class AuditServiceImpl implements AuditService {
         }
     }
 
+    /**
+     * caps the serialized metadata JSON around 4000 UTF-8 bytes. Structured keys are kept
+     * first; free-text keys are dropped until the JSON fits, and {@code metadataTruncated=true}
+     * marks the row so a reader never mistakes a capped blob for a complete one.
+     */
+    private static String boundedMetadataJson(Map<String, String> metadata) {
+        try {
+            String json = Json.MAPPER.writeValueAsString(metadata);
+            if (utf8Bytes(json) <= MAX_METADATA_JSON_BYTES) {
+                return json;
+            }
+            Map<String, String> kept = new LinkedHashMap<>();
+            for (String key : STRUCTURED_METADATA_KEYS) {
+                String value = metadata.get(key);
+                if (value != null) {
+                    kept.put(key, limit(value));
+                }
+            }
+            kept.put("metadataTruncated", "true");
+            for (Map.Entry<String, String> entry : metadata.entrySet()) {
+                if (STRUCTURED_METADATA_KEYS.contains(entry.getKey())
+                        || "metadataTruncated".equals(entry.getKey())) {
+                    continue;
+                }
+                kept.put(entry.getKey(), limit(entry.getValue()));
+                if (utf8Bytes(Json.MAPPER.writeValueAsString(kept)) > MAX_METADATA_JSON_BYTES) {
+                    kept.remove(entry.getKey());
+                }
+            }
+            while (kept.size() > 1
+                    && utf8Bytes(Json.MAPPER.writeValueAsString(kept)) > MAX_METADATA_JSON_BYTES) {
+                String last = kept.keySet().stream().reduce((first, second) -> second).orElse(null);
+                if (last == null || "metadataTruncated".equals(last)) {
+                    break;
+                }
+                kept.remove(last);
+            }
+                // A single multibyte structured value can still be near the cap on its own.
+            while (utf8Bytes(Json.MAPPER.writeValueAsString(kept)) > MAX_METADATA_JSON_BYTES) {
+                boolean shortened = false;
+                for (Map.Entry<String, String> entry : kept.entrySet()) {
+                    if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+                        String shorter = entry.getValue().substring(0, entry.getValue().length() / 2);
+                        kept.put(entry.getKey(), shorter);
+                        shortened = true;
+                    }
+                }
+                if (!shortened) {
+                    kept.clear();
+                    kept.put("metadataTruncated", "true");
+                    break;
+                }
+            }
+            return Json.MAPPER.writeValueAsString(kept);
+        } catch (Exception exception) {
+            LOG.warn("Unable to serialize audit metadata", exception);
+            return "{\"metadataTruncated\":\"true\"}";
+        }
+    }
+
+    private static int utf8Bytes(String value) {
+        return value == null ? 0 : value.getBytes(StandardCharsets.UTF_8).length;
+    }
+
     private static String tier(AuditEvent event) {
         String value = event.metadata() == null ? null : event.metadata().get("tier");
         return value == null || value.isBlank() ? UNKNOWN_LOWER : value;
     }
 
     /**
-     * H4: one place stamps the environment, so a producer that builds its own {@link AuditEvent}
+     * One place stamps the environment, so a producer that builds its own {@link AuditEvent}
      * (the job control service, the elevation expiry task) cannot leave the column blank. A
      * configured-but-unresolved placeholder is stamped {@code unresolved}, never printed raw.
      */
@@ -259,23 +398,45 @@ public class AuditServiceImpl implements AuditService {
                 .normalized(exportLimit);
         ResourceResolver resolver = auditResolver();
         if (resolver == null) {
-            // SEC-10: an unavailable audit store is a 503, never an empty page that looks like
+            // An unavailable audit store is a 503, never an empty page that looks like
             // "no events happened". The audit layer stays HTTP-neutral; the API layer maps this
             // to the 503 AUDIT_UNAVAILABLE envelope.
             throw new AuditUnavailableException(
                     "The audit trail is unavailable, so the audit query could not be answered.");
         }
         try {
-            List<JobDtos.AuditRecord> records = new ArrayList<>();
-            for (LocalDate day = normalized.from(); !day.isAfter(normalized.to()); day = day.plusDays(1)) {
-                records.addAll(readDay(resolver, day, normalized));
+            // keep at most `limit` records in memory across all day buckets, using a
+            // min-heap ordered by created (oldest first). `total` still counts every match within
+            // the bounded scan, so total/truncated/ordering stay truthful without materialising
+            // 100k rows on the Sling request thread.
+            int limit = Math.max(1, normalized.limit());
+            PriorityQueue<Ranked> top = new PriorityQueue<>(Comparator
+                    .comparingLong((Ranked row) -> row.record().created())
+                    .thenComparing(Comparator.comparingInt(Ranked::seq).reversed()));
+            int[] scanned = {0};
+            int[] matched = {0};
+            for (LocalDate day = normalized.to();
+                    !day.isBefore(normalized.from()) && scanned[0] < MAX_SCANNED_ROWS;
+                    day = day.minusDays(1)) {
+                readDay(resolver, day, normalized, entry -> {
+                    int seq = matched[0]++;
+                    Ranked candidate = new Ranked(seq, entry);
+                    if (top.size() < limit) {
+                        top.add(candidate);
+                    } else if (newer(candidate, top.peek())) {
+                        top.poll();
+                        top.add(candidate);
             }
-            records.sort(Comparator.comparingLong(JobDtos.AuditRecord::created).reversed());
-            int total = records.size();
-            if (records.size() > normalized.limit()) {
-                records = new ArrayList<>(records.subList(0, normalized.limit()));
+                }, scanned);
             }
-            return new JobDtos.AuditPage(List.copyOf(records), total, total > records.size());
+            boolean scanCapped = scanned[0] >= MAX_SCANNED_ROWS;
+            List<Ranked> ranked = new ArrayList<>(top);
+            ranked.sort(Comparator.comparingLong((Ranked row) -> row.record().created()).reversed()
+                    .thenComparingInt(Ranked::seq));
+            List<JobDtos.AuditRecord> records = ranked.stream().map(Ranked::record).toList();
+            int total = matched[0];
+            return new JobDtos.AuditPage(records, total,
+                    scanCapped || total > records.size());
         } catch (Exception exception) {
             LOG.warn("Unable to read audit records", exception);
             throw new AuditUnavailableException(
@@ -285,23 +446,38 @@ public class AuditServiceImpl implements AuditService {
         }
     }
 
-    private List<JobDtos.AuditRecord> readDay(ResourceResolver resolver, LocalDate day,
-            AuditQuery normalized) {
-        List<JobDtos.AuditRecord> found = new ArrayList<>();
+    private static boolean newer(Ranked candidate, Ranked head) {
+        if (head == null) {
+            return true;
+        }
+        long created = candidate.record().created();
+        long headCreated = head.record().created();
+        return created > headCreated
+                || (created == headCreated && candidate.seq() < head.seq());
+    }
+
+    private record Ranked(int seq, JobDtos.AuditRecord record) {
+    }
+
+    private void readDay(ResourceResolver resolver, LocalDate day, AuditQuery normalized,
+            Consumer<JobDtos.AuditRecord> collector, int[] scanned) {
         Resource bucket = resolver.getResource(dayPath(day));
         if (bucket == null) {
-            return found;
+            return;
         }
         for (Resource child : bucket.getChildren()) {
+            if (scanned[0] >= MAX_SCANNED_ROWS) {
+                return;
+            }
+            scanned[0]++;
             if (!matchesRaw(child.getValueMap(), normalized)) {
                 continue;
             }
             JobDtos.AuditRecord entry = map(child);
             if (entry != null && normalized.matches(entry)) {
-                found.add(entry);
+                collector.accept(entry);
             }
         }
-        return found;
     }
 
     /** Cheap property prefilter before parsing the metadata JSON blob for a record. */

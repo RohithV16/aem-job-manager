@@ -223,6 +223,16 @@ class JobApiExportModelTest {
     }
 
     @Test
+    void anUnsafeDetailIdIsRefusedBeforeReachingTheJobManager() {
+        JobApiExportModel model = request(JobApiExportModel.RESOURCE_TYPE_DETAIL,
+                Map.of("id", "' or 1=1 --")).adaptTo(JobApiExportModel.class);
+
+        assertEquals(400, context.response().getStatus());
+        assertEquals("INVALID_JOB_ID", errorCode(model.getData()));
+        verify(queryService, never()).detail(any(), any());
+    }
+
+    @Test
     void aServiceRefusalKeepsItsStatusAndCode() {
         when(queryService.list(any(), any())).thenThrow(ApiException.forbidden("nope"));
 

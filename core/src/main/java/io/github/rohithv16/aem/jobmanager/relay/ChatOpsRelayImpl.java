@@ -19,14 +19,21 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.activation.DataSource;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.SNIHostName;
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
@@ -37,12 +44,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.security.cert.X509Certificate;
 import java.time.Instant;
+import java.util.Collection;
 
 /**
  * The reference relay. Outbound only - this class registers no servlet, reads no request
@@ -83,6 +95,21 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     @Reference(cardinality = ReferenceCardinality.OPTIONAL)
     private MessageGatewayService mailer;
 
+    /** injectable DNS resolution so pinning and blocklist tests need no real DNS. */
+    @FunctionalInterface
+    interface DnsLookup {
+        InetAddress[] resolve(String host) throws UnknownHostException;
+    }
+
+    private volatile DnsLookup dnsResolver = InetAddress::getAllByName;
+
+    /** short-TTL cache of validated webhook URIs/DNS so /meta does not block on DNS. */
+    private static final long WEBHOOK_CACHE_MS = 30_000L;
+    private final AtomicReference<WebhookCache> webhookCache = new AtomicReference<>();
+
+    /** SMTP runs on its own small pool so a stalled gateway cannot starve webhooks. */
+    private final AtomicReference<ThreadPoolExecutor> emailExecutor = new AtomicReference<>();
+
     private final AtomicReference<ThreadPoolExecutor> executor = new AtomicReference<>();
 
     private final AtomicLong posted = new AtomicLong();
@@ -107,6 +134,21 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     void allowPrivateHostsForTests(boolean allow) {
         this.allowPrivateHostsForTests = allow;
+        this.webhookCache.set(null);
+    }
+
+    void dnsResolver(DnsLookup resolver) {
+        this.dnsResolver = resolver == null ? InetAddress::getAllByName : resolver;
+        this.webhookCache.set(null);
+    }
+
+    private record WebhookCache(String rawSlack, String rawTeams, boolean allowPrivate,
+                                long checkedAt, String slackUrl, String teamsUrl) {
+        boolean matches(String slack, String teams, boolean allow) {
+            return java.util.Objects.equals(rawSlack, slack)
+                    && java.util.Objects.equals(rawTeams, teams)
+                    && allowPrivate == allow;
+        }
     }
 
     @Activate
@@ -120,14 +162,27 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
                 }, new ThreadPoolExecutor.AbortPolicy());
         activatedExecutor.allowCoreThreadTimeOut(true);
         this.executor.set(activatedExecutor);
+        ThreadPoolExecutor mails = new ThreadPoolExecutor(2, 2, 30L, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(8), runnable -> {
+                    Thread thread = new Thread(runnable, "aem-job-manager-relay-email");
+                    thread.setDaemon(true);
+                    return thread;
+                }, new ThreadPoolExecutor.AbortPolicy());
+        mails.allowCoreThreadTimeOut(true);
+        this.emailExecutor.set(mails);
     }
 
     @Deactivate
     void deactivate() {
+        ThreadPoolExecutor mails = emailExecutor.getAndSet(null);
+        if (mails != null) {
+            mails.shutdownNow();
+        }
         ThreadPoolExecutor current = executor.getAndSet(null);
         if (current != null) {
             current.shutdownNow();
         }
+        webhookCache.set(null);
     }
 
     @Override
@@ -451,7 +506,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         return cleaned.isBlank() ? FAILURE_LABEL : cleaned;
     }
 
-    /** UTF-8 byte-capped text, ending with an explicit marker when cut. */
+    /** Byte-capped text, ending with an explicit marker when cut. */
     private static String truncate(String value, int maxBytes) {
         if (value == null) {
             return "";
@@ -485,16 +540,19 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
                             + "URL, and no email recipients).",
                     notification, true);
         }
+        long enqueuedAt = System.currentTimeMillis();
         int remaining = reserveSlot(notification.category());
         if (remaining < 0) {
             return finish(Outcome.CAP_REACHED, "The notification cap of "
                     + settings.relayMaxPerInterval() + " per interval is exhausted; nothing was queued.",
-                    notification, true);
+                    notification, true, enqueuedAt);
         }
         Task task;
         try {
-            task = task(notification, targets);
+            task = task(notification, targets, enqueuedAt);
         } catch (RuntimeException exception) {
+            // a payload build failure must not consume a rate-limit slot.
+            releaseSlot(notification.category());
             return failure("The notification payload could not be built.", exception);
         }
         posted.incrementAndGet();
@@ -509,8 +567,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             current.execute(() -> deliver(task));
         } catch (RejectedExecutionException exception) {
             posted.decrementAndGet();
+            // the queue rejected this summary, so refund its reserved slot.
+            releaseSlot(notification.category());
             return finish(Outcome.QUEUE_FULL,
-                    "The notification queue is full; the summary was dropped.", notification, true);
+                    "The notification queue is full; the summary was dropped.", notification, true,
+                    enqueuedAt);
         }
         return new Delivery(Outcome.QUEUED, "Queued for " + targets.describe() + ".",
                 remaining(notification.category()));
@@ -535,11 +596,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     }
 
     /** Builds every transport payload now, so delivery never touches request state. */
-    private Task task(Notification notification, Targets targets) {
+    private Task task(Notification notification, Targets targets, long enqueuedAt) {
         String text = text(notification);
         String slack = write(Map.of("text", text));
         String teams = write(teamsEnvelope(text));
-        return new Task(notification, targets, text, slack, teams);
+        return new Task(notification, targets, text, slack, teams, enqueuedAt);
     }
 
     private String text(Notification notification) {
@@ -717,11 +778,13 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         boolean anyAttempted = false;
         if (task.targets().slackUrl() != null) {
             anyAttempted = true;
-            anySent |= sendWebhook("slack", task.targets().slackUrl(), task.slack(), task.notification());
+            anySent |= sendWebhook("slack", task.targets().slackUrl(), task.slack(),
+                    task.notification(), task.enqueuedAt());
         }
         if (task.targets().teamsUrl() != null) {
             anyAttempted = true;
-            anySent |= sendWebhook("teams", task.targets().teamsUrl(), task.teams(), task.notification());
+            anySent |= sendWebhook("teams", task.targets().teamsUrl(), task.teams(),
+                    task.notification(), task.enqueuedAt());
         }
         if (!task.targets().emailRecipients().isEmpty()) {
             anyAttempted = true;
@@ -737,21 +800,24 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         }
     }
 
-    private boolean sendWebhook(String transport, String url, String body, Notification notification) {
+    private boolean sendWebhook(String transport, String url, String body, Notification notification,
+                                long enqueuedAt) {
         try {
             int status = post(url, body);
             if (status >= 200 && status < 300) {
                 increment(transport);
-                audit(notification, transport, true, "Posted to " + transport + " (HTTP " + status + ").");
+                audit(notification, transport, true,
+                        "Posted to " + transport + " (HTTP " + status + ").", enqueuedAt);
                 return true;
             }
             audit(notification, transport, false,
-                    "The " + transport + " endpoint answered HTTP " + status + ".");
+                    "The " + transport + " endpoint answered HTTP " + status + ".", enqueuedAt);
             noteError("The " + transport + " endpoint answered HTTP " + status + ".");
             return false;
         } catch (Exception exception) {
             audit(notification, transport, false,
-                    "The " + transport + " call failed (" + exception.getClass().getSimpleName() + ").");
+                    "The " + transport + " call failed (" + exception.getClass().getSimpleName() + ").",
+                    enqueuedAt);
             noteError("The " + transport + " call failed (" + exception.getClass().getSimpleName() + ").");
             return false;
         }
@@ -794,7 +860,8 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         MessageGatewayService service = mailer;
         if (service == null) {
             audit(task.notification(), EMAIL_LABEL, false,
-                    "The Day CQ Mail Service is not available; the email was not sent.");
+                    "The Day CQ Mail Service is not available; the email was not sent.",
+                    task.enqueuedAt());
             noteError("The Day CQ Mail Service is not available.");
             return false;
         }
@@ -820,17 +887,54 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             MessageGateway<MultiPartEmail> gateway = service.getGateway(MultiPartEmail.class);
             if (gateway == null) {
                 audit(task.notification(), EMAIL_LABEL, false,
-                        "The Day CQ Mail Service returned no email gateway; the email was not sent.");
+                        "The Day CQ Mail Service returned no email gateway; the email was not sent.",
+                        task.enqueuedAt());
                 noteError("The Day CQ Mail Service returned no email gateway.");
                 return false;
             }
+            // bound the SMTP call on a separate small executor so a stalled gateway cannot
+            // starve the single webhook delivery thread or fill the relay queue.
+            int timeout = Math.max(100, settings.relayTimeoutMs());
+            ThreadPoolExecutor mails = emailExecutor.get();
+            if (mails == null) {
+            // Unit tests that did not run @Activate exercise the gateway directly.
             gateway.send(email);
+            } else {
+                CompletableFuture<Void> pending = CompletableFuture.runAsync(() -> {
+                    try {
+                        gateway.send(email);
+                    } catch (RuntimeException exception) {
+                        throw exception;
+                    }
+                }, mails);
+                try {
+                    pending.get(timeout, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException exception) {
+                    pending.cancel(true);
+                    audit(task.notification(), EMAIL_LABEL, false,
+                            "The email call timed out after " + timeout + " ms.", task.enqueuedAt());
+                    noteError("The email call timed out after " + timeout + " ms.");
+                    return false;
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    pending.cancel(true);
+                    audit(task.notification(), EMAIL_LABEL, false,
+                            "The email call was interrupted.", task.enqueuedAt());
+                    noteError("The email call was interrupted.");
+                    return false;
+                } catch (ExecutionException exception) {
+                    throw exception.getCause() instanceof RuntimeException cause
+                            ? cause : new IllegalStateException(exception.getCause());
+                }
+            }
             sentEmail.incrementAndGet();
-            audit(task.notification(), EMAIL_LABEL, true, "Email accepted by the Day CQ Mail Service.");
+            audit(task.notification(), EMAIL_LABEL, true,
+                    "Email accepted by the Day CQ Mail Service.", task.enqueuedAt());
             return true;
         } catch (Exception exception) {
             audit(task.notification(), EMAIL_LABEL, false,
-                    "The email call failed (" + exception.getClass().getSimpleName() + ").");
+                    "The email call failed (" + exception.getClass().getSimpleName() + ").",
+                    task.enqueuedAt());
             noteError("The email call failed (" + exception.getClass().getSimpleName() + ").");
             return false;
         }
@@ -860,37 +964,167 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         LOG.debug("Notification transport failed: {}", detail);
     }
 
+    /**
+     * resolve the webhook host once, validate every resolved address against the
+     * blocklist, and connect the socket directly to the validated IP. No second DNS resolution
+     * happens at connect time (closing the rebinding TOCTOU window), HTTPS uses SNI plus JDK
+     * endpoint identification against the original hostname, and raw sockets bypass JVM proxy
+     * system properties entirely (equivalent to {@code Proxy.NO_PROXY}).
+     */
     private int post(String url, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         URI uri = URI.create(url);
         // Re-check right before the socket is opened, with unresolvable hosts failing closed.
         if (!permittedWebhookUri(uri, true)) {
-            throw new IllegalArgumentException("The webhook URL host is not permitted.");
+            throw new IllegalArgumentException("The webhook URL host is blocked or not permitted.");
         }
-        HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
-        try {
-            connection.setInstanceFollowRedirects(false);
-            connection.setRequestMethod("POST");
-            connection.setConnectTimeout(settings.relayTimeoutMs());
-            connection.setReadTimeout(settings.relayTimeoutMs());
-            connection.setDoOutput(true);
-            connection.setFixedLengthStreamingMode(bytes.length);
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            try (OutputStream out = connection.getOutputStream()) {
-                out.write(bytes);
+        String host = normaliseHost(uri.getHost());
+        boolean https = "https".equalsIgnoreCase(uri.getScheme());
+        int port = uri.getPort() > 0 ? uri.getPort() : (https ? 443 : 80);
+        InetAddress[] addresses = resolve(host);
+        if (addresses == null || addresses.length == 0) {
+            throw new UnknownHostException(host);
+        }
+        InetAddress pinned = null;
+        for (InetAddress address : addresses) {
+            if (address == null || (!allowPrivateHostsForTests && isBlockedAddress(address))) {
+                throw new IllegalArgumentException("The webhook URL resolved to a blocked address.");
             }
-            return connection.getResponseCode();
-        } finally {
-            connection.disconnect();
+            if (pinned == null) {
+                pinned = address;
+            }
         }
+        int timeout = Math.max(100, settings.relayTimeoutMs());
+        Socket socket;
+        if (https) {
+            SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket();
+            if (!isIpLiteral(host)) {
+                SSLParameters params = ssl.getSSLParameters();
+                params.setServerNames(List.of(new SNIHostName(host)));
+                ssl.setSSLParameters(params);
+            }
+            socket = ssl;
+        } else {
+            socket = new Socket();
+        }
+        try {
+            // Connecting to the validated InetAddress makes a second DNS resolution impossible.
+            socket.connect(new InetSocketAddress(pinned, port), timeout);
+            socket.setSoTimeout(timeout);
+            if (socket instanceof SSLSocket verified) {
+                // The socket's peer host is the IP literal, so JDK hostname identification cannot
+                // check the webhook's certificate against the original host; do it explicitly.
+                verified.startHandshake();
+                java.security.cert.Certificate[] chain = verified.getSession().getPeerCertificates();
+                if (chain == null || chain.length == 0
+                        || !(chain[0] instanceof X509Certificate certificate)
+                        || !certificateMatchesHost(certificate, host)) {
+                    throw new IOException("TLS certificate does not match webhook host " + host);
+                }
+            }
+            String path = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
+            if (uri.getRawQuery() != null) {
+                path += "?" + uri.getRawQuery();
+            }
+            String hostValue = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+            String hostHeader = hostValue + (port == 80 || port == 443 ? "" : ":" + port);
+            String request = "POST " + path + " HTTP/1.1\r\n"
+                    + "Host: " + hostHeader + "\r\n"
+                    + "Content-Type: application/json; charset=utf-8\r\n"
+                    + "Content-Length: " + bytes.length + "\r\n"
+                    + "Connection: close\r\n\r\n";
+            OutputStream out = socket.getOutputStream();
+            out.write(request.getBytes(StandardCharsets.ISO_8859_1));
+                out.write(bytes);
+            out.flush();
+            BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    socket.getInputStream(), StandardCharsets.ISO_8859_1));
+            String statusLine = reader.readLine();
+            if (statusLine == null) {
+                throw new IOException("No HTTP response from " + host);
+            }
+            String[] parts = statusLine.split(" ");
+            if (parts.length < 2) {
+                throw new IOException("Malformed HTTP status line from " + host);
+            }
+            return Integer.parseInt(parts[1]);
+        } finally {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+        // Closing a socket after a failed response must not mask the original failure.
+        }
+        }
+    }
+
+        /** RFC 6125-style hostname check on the TLS certificate of the pinned connection. */
+    private static boolean certificateMatchesHost(X509Certificate certificate, String host) {
+        String lowerHost = host.toLowerCase(java.util.Locale.ROOT);
+        Collection<List<?>> sans = null;
+        try {
+            sans = certificate.getSubjectAlternativeNames();
+        } catch (java.security.cert.CertificateParsingException ignored) {
+        // Fall back to the CN below.
+        }
+        if (sans != null) {
+            boolean sawDns = false;
+            for (List<?> entry : sans) {
+                if (entry.size() >= 2 && entry.get(0) instanceof Integer type && type == 2
+                        && entry.get(1) instanceof String name) {
+                    sawDns = true;
+                    if (dnsNameMatches(name.toLowerCase(java.util.Locale.ROOT), lowerHost)) {
+                        return true;
+                    }
+                }
+            }
+            if (sawDns) {
+                return false;
+            }
+        }
+        String subject = certificate.getSubjectX500Principal().getName();
+        java.util.regex.Matcher cn = java.util.regex.Pattern
+                .compile("(?:^|,)CN=([^,]+)", java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(subject);
+        return cn.find() && dnsNameMatches(cn.group(1).trim().toLowerCase(java.util.Locale.ROOT),
+                lowerHost);
+    }
+
+    private static boolean dnsNameMatches(String pattern, String host) {
+        if (pattern.startsWith("*.")) {
+            String suffix = pattern.substring(1);
+            int dot = host.indexOf('.');
+            return dot > 0 && host.substring(dot).equals(suffix);
+        }
+        return pattern.equals(host);
     }
 
     /** Resolves the configured transports. Webhook URLs must be HTTPS; loopback HTTP is test-only. */
     private Targets targets() {
-        String slack = webhook(settings.relaySlackWebhookUrl(), SLACK_LABEL);
-        String teams = webhook(settings.relayTeamsWebhookUrl(), TEAMS_LABEL);
+        String rawSlack = settings.relaySlackWebhookUrl();
+        String rawTeams = settings.relayTeamsWebhookUrl();
+        WebhookCache cached = effectiveWebhooks(rawSlack, rawTeams, false);
         List<String> recipients = settings.relayEmailRecipients();
-        return new Targets(slack, teams, recipients == null ? List.of() : recipients);
+        return new Targets(cached.slackUrl(), cached.teamsUrl(),
+                recipients == null ? List.of() : recipients);
+    }
+
+    /**
+     * validates configured webhook URLs and their DNS at most once per short TTL. The
+     * {@code /meta} status read can therefore report effective transports without blocking on DNS
+     * for every console load; setter hooks invalidate the cache immediately.
+     */
+    private WebhookCache effectiveWebhooks(String rawSlack, String rawTeams, boolean warn) {
+        boolean allowPrivate = allowPrivateHostsForTests;
+        WebhookCache cached = webhookCache.get();
+        if (cached != null && cached.matches(rawSlack, rawTeams, allowPrivate)
+                && System.currentTimeMillis() - cached.checkedAt() < WEBHOOK_CACHE_MS) {
+            return cached;
+        }
+        WebhookCache fresh = new WebhookCache(rawSlack, rawTeams, allowPrivate,
+                System.currentTimeMillis(), webhook(rawSlack, SLACK_LABEL, warn),
+                webhook(rawTeams, TEAMS_LABEL, warn));
+        webhookCache.set(fresh);
+        return fresh;
     }
 
     /** A configured URL, or null when it is empty, an unresolved placeholder, or not HTTPS. */
@@ -960,25 +1194,40 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         return value;
     }
 
-    private static boolean isLoopbackHost(String host) {
+    private boolean isLoopbackHost(String host) {
         if ("localhost".equals(host) || "::1".equals(host)) {
             return true;
         }
         try {
-            return InetAddress.getByName(host).isLoopbackAddress();
+            InetAddress[] addresses = resolve(host);
+            if (addresses == null || addresses.length == 0) {
+                return false;
+            }
+            for (InetAddress address : addresses) {
+                if (address != null && !address.isLoopbackAddress()) {
+                    return false;
+                }
+            }
+            return true;
         } catch (UnknownHostException | SecurityException exception) {
             return false;
         }
     }
 
-    private static boolean isPublicHost(String host, boolean rejectUnresolvable) {
+    private InetAddress[] resolve(String host) throws UnknownHostException {
+        DnsLookup resolver = dnsResolver;
+        DnsLookup effective = resolver == null ? InetAddress::getAllByName : resolver;
+        return effective.resolve(host);
+    }
+
+    private boolean isPublicHost(String host, boolean rejectUnresolvable) {
         if ("localhost".equals(host) || host.endsWith(".localhost")
                 || host.endsWith(".local") || host.endsWith(".internal")
                 || host.endsWith(".home.arpa")) {
             return false;
         }
         try {
-            InetAddress[] addresses = InetAddress.getAllByName(host);
+            InetAddress[] addresses = resolve(host);
             if (addresses == null || addresses.length == 0) {
                 return false;
             }
@@ -993,6 +1242,35 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             // connection path re-checks and refuses it before any socket is opened.
             return !rejectUnresolvable;
         }
+    }
+
+    private static boolean isIpLiteral(String host) {
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+        String candidate = host.startsWith("[") && host.endsWith("]")
+                ? host.substring(1, host.length() - 1) : host;
+        if (candidate.contains(":")) {
+            return true;
+        }
+        String[] parts = candidate.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        for (String part : parts) {
+            if (part.isEmpty() || part.length() > 3) {
+                return false;
+            }
+            for (int i = 0; i < part.length(); i++) {
+                if (!Character.isDigit(part.charAt(i))) {
+                    return false;
+                }
+            }
+            if (Integer.parseInt(part) > 255) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isBlockedAddress(InetAddress address) {
@@ -1039,6 +1317,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         if (first == 0x20 && second == 0x01 && bytes[2] == 0 && bytes[3] == 0) {
             return true;
         }
+                // IANA documentation range 2001:db8::/32.
+        if (first == 0x20 && second == 0x01 && (bytes[2] & 0xff) == 0x0d
+                && (bytes[3] & 0xff) == 0xb8) {
+            return true;
+        }
         // NAT64 well-known prefix (64:ff9b::/96) and local-use NAT64 (64:ff9b:1::/48).
         if (first == 0x00 && second == 0x64 && (bytes[2] & 0xff) == 0xff && (bytes[3] & 0xff) == 0x9b) {
             return true;
@@ -1077,7 +1360,19 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         if (first == 192 && second == 0 && third == 0) {
             return true;
         }
-        if (first == 198 && (second == 18 || second == 19)) {
+        // IANA documentation ranges 192.0.2/24, 198.51.100/24, 203.0.113/24 and the
+            // deprecated 192.88.99/24 6to4 relay anycast range.
+        if (first == 192 && second == 0 && third == 2) {
+            return true;
+        }
+        if (first == 192 && second == 88 && third == 99) {
+            return true;
+        }
+        if (first == 198 && (second == 18 || second == 19
+                || (second == 51 && third == 100))) {
+            return true;
+        }
+        if (first == 203 && second == 0 && third == 113) {
             return true;
         }
         return first >= 224;
@@ -1105,6 +1400,14 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         }
     }
 
+        /** best-effort refund of the most recently reserved slot on FAILED/QUEUE_FULL. */
+    private void releaseSlot(Category category) {
+        Deque<Long> categoryStamps = category == Category.FAILURE ? failureStamps : this.stamps;
+        synchronized (categoryStamps) {
+            categoryStamps.pollLast();
+        }
+    }
+
     private int remaining() {
         return remaining(null);
     }
@@ -1123,6 +1426,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     }
 
     private Delivery finish(Outcome outcome, String detail, Notification notification, boolean auditIt) {
+        return finish(outcome, detail, notification, auditIt, System.currentTimeMillis());
+    }
+
+    private Delivery finish(Outcome outcome, String detail, Notification notification, boolean auditIt,
+                            long created) {
         lastOutcome = outcome.name();
         if (outcome == Outcome.CAP_REACHED || outcome == Outcome.QUEUE_FULL) {
             refused.incrementAndGet();
@@ -1131,23 +1439,30 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         // write would fill the audit trail with noise that says nothing about the write. Every
         // other outcome is audited.
         if (auditIt) {
-            auditCode(notification, "all", "RELAY_" + outcome.name(), detail);
+            auditCode(notification, "all", "RELAY_" + outcome.name(), detail, created);
         }
         return new Delivery(outcome, detail, remaining(notification == null ? null : notification.category()));
     }
 
-    private void audit(Notification notification, String transport, boolean sent, String detail) {
-        auditCode(notification, transport, sent ? "RELAY_SENT" : "RELAY_FAILED", detail);
+    private void audit(Notification notification, String transport, boolean sent, String detail,
+                       long created) {
+        auditCode(notification, transport, sent ? "RELAY_SENT" : "RELAY_FAILED", detail, created);
     }
 
     private void auditCode(Notification notification, String transport, String code, String detail) {
+        auditCode(notification, transport, code, detail, System.currentTimeMillis());
+    }
+
+                           /** stamps RELAY audit rows with the original enqueue timestamp, not delivery time. */
+    private void auditCode(Notification notification, String transport, String code, String detail,
+                           long created) {
         try {
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("action", notification.action() == null ? "" : notification.action());
             metadata.put("category", notification.category() == null ? "" : notification.category().name());
             metadata.put("transport", transport);
             audit.append(new AuditEvent("RELAY", notification.actor(), notification.role(), null, null,
-                    code, detail, null, null, 0, metadata, System.currentTimeMillis()));
+                    code, detail, null, null, 0, metadata, created));
         } catch (RuntimeException exception) {
             LOG.debug("Unable to audit relay outcome", exception);
         }
@@ -1161,8 +1476,10 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     public Map<String, Object> status() {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("enabled", settings.relayEnabled());
-        boolean slackEffective = webhook(settings.relaySlackWebhookUrl(), SLACK_LABEL, false) != null;
-        boolean teamsEffective = webhook(settings.relayTeamsWebhookUrl(), TEAMS_LABEL, false) != null;
+        WebhookCache effective = effectiveWebhooks(
+                settings.relaySlackWebhookUrl(), settings.relayTeamsWebhookUrl(), false);
+        boolean slackEffective = effective.slackUrl() != null;
+        boolean teamsEffective = effective.teamsUrl() != null;
         boolean emailEffective = !settings.relayEmailRecipients().isEmpty();
         row.put("slackConfigured", slackEffective);
         row.put("teamsConfigured", teamsEffective);
@@ -1194,7 +1511,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     /** One built summary: the transport payloads are fixed before the request thread returns. */
     private record Task(Notification notification, Targets targets, String text, String slack,
-                        String teams) {
+                        String teams, long enqueuedAt) {
     }
 
     private record Targets(String slackUrl, String teamsUrl, List<String> emailRecipients) {

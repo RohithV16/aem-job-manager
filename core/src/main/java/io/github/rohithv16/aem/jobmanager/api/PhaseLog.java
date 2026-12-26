@@ -22,9 +22,11 @@ import java.util.regex.Pattern;
  *   <li><b>number</b> — 1 to 9 digits, 1-based. It is the card's identity: two lines with the same
  *       number are one card and the later line wins, which is how a stage written twice reads as its
  *       latest state.</li>
- *   <li><b>separator</b> — optional; {@code :}, {@code -}, {@code –} or {@code —}, with up to 8
+ * <li><b>separator</b> — required before any non-empty text: either {@code:}, {@code -},
+ * {@code –} or {@code —} with up to 8 spaces or tabs around it (so {@code Phase 5: done}
  *       spaces or tabs before and after it (so {@code Phase 5 : done} is accepted). More than 8
  *       whitespace characters before the separator makes it part of the text instead.</li>
+ * directly followed by letters ({@code Phase 1st attempt}) is not a phase line.</li>
  *   <li><b>text</b> — everything after the separator, shown as the card's detail. May be empty.</li>
  * </ul>
  *
@@ -67,8 +69,8 @@ public final class PhaseLog {
      * {@code \s*} between optional groups lets a long non-matching line backtrack.
      */
     private static final Pattern LINE = Pattern.compile(
-            "^" + PREFIX + "[ \\t]+(" + NUMBER + ")(?!\\d)[ \\t]{0,8}"
-                    + "(?:[:\\-\u2013\u2014][ \\t]{0,8})?(.*)$",
+            "^" + PREFIX + "[ \\t]+(" + NUMBER + ")(?!\\d)"
+                    + "(?:[ \\t]{0,8}[:\\-\u2013\u2014][ \\t]{0,8}|[ \\t]{1,8}|(?=$))(.*)$",
             Pattern.CASE_INSENSITIVE);
 
     private PhaseLog() {

@@ -9,7 +9,7 @@ stacks the console already ships, so it renders identically in a browser and in 
 | `icon.svg` | The mark, `viewBox="0 0 40 40"`, glyph inside 4–36, a #101828 tile with #84adff on the active queue row | `ui.frontend/src/assets/icon.svg` (a copy bundled into the console clientlib: rail avatar, loading tile, tab favicon), README and docs; scales from 16 px to any size |
 | `cq-icon.svg` | The AEM **component icon**: `viewBox="0 0 20 20"`, full-canvas `#707070` plate, pictogram only (no text), glyph inside 2–18 | `ui.apps/.../components/dashboard/cq:icon.svg` — rendered by the component browser and the policy dialogs at 20 px |
 | `banner.svg` | `viewBox="0 0 1280 640"`: breadcrumb strip, mark, wordmark, one-liner, mono chip, and a state→bucket legend | Source for the PNGs; scales losslessly |
-| `banner.png` / `banner@2x.png` | 1280×640 and 2560×1280 rasters of `banner.svg` | `banner@2x.png` sits at the top of the README (GitHub social preview also reads it) |
+| `banner.png` / `banner@2x.png` | 1280×640 and 2560×1280 rasters of `banner.svg` | `banner@2x.png` is copied to `site/public/og-banner.png` for the docs site's Open Graph card; the README hero is `JOB-Manager-DashBoard.png` |
 | `icons.html` | One self-contained page: all ten directions at 16/20/40 px on white, `#707070` and `#0b0e14`, plus their component icons at 20 px — every mark inlined as an SVG `<symbol>` | Open it directly; no server or sibling assets needed. Downloads each direction's SVG |
 
 ## Where AEM shows it

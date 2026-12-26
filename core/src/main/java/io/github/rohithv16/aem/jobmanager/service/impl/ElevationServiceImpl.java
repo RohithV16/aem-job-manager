@@ -18,6 +18,7 @@ import org.slf4j.LoggerFactory;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -46,13 +47,24 @@ public class ElevationServiceImpl implements ElevationService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ElevationServiceImpl.class);
 
-    /** A read of a record per request would be wasteful; a grant cannot be missed for 2 s. */
+    /**
+     * Short TTL for negative (absent/revoked/lapsed) cache entries only.: an active grant
+     * is validated against JCR on every {@link #active(String)} call, so a revocation committed on
+     * another author pod is visible immediately rather than after a 2 s staleness window.
+     */
     private static final long CACHE_MS = 2_000L;
 
     /** One entry per distinct user read. The key comes from a request, so the map is bounded. */
     private static final int CACHE_MAX = 256;
 
-    /** SHA-256 in hex, truncated: 160 bits is far more than a collision needs and keeps names short. */
+    /** Injectable for exact expiry-boundary tests; production uses the system UTC clock. */
+    private Clock clock = Clock.systemUTC();
+
+    void clock(Clock clock) {
+        this.clock = clock == null ? Clock.systemUTC() : clock;
+    }
+
+    /** In hex, truncated: 160 bits is far more than a collision needs and keeps names short. */
     private static final int NAME_LENGTH = 40;
     private static final String KEY_USER_ID = "userId";
     private static final String KEY_EXPIRES_AT = "expiresAt";
@@ -104,34 +116,41 @@ public class ElevationServiceImpl implements ElevationService {
             return null;
         }
         Snapshot snapshot = cache.get(userId);
-        long now = System.currentTimeMillis();
-        if (snapshot != null && now - snapshot.readAt() < CACHE_MS) {
-            return activeOrNull(snapshot.state());
+        long now = clock.millis();
+        if (snapshot != null && now - snapshot.readAt() < CACHE_MS
+                && activeOrNull(snapshot.state()) == null) {
+        // Cached absence, revocation or lapse stays closed for the short TTL.
+            return null;
         }
         synchronized (cacheLockFor(userId)) {
             snapshot = cache.get(userId);
-            now = System.currentTimeMillis();
-            if (snapshot != null && now - snapshot.readAt() < CACHE_MS) {
-                return activeOrNull(snapshot.state());
+            now = clock.millis();
+            if (snapshot != null && now - snapshot.readAt() < CACHE_MS
+                    && activeOrNull(snapshot.state()) == null) {
+                return null;
             }
+            // one getResource on /var/aem-job-manager/elevation/<slot> per write gate.
+            // Cross-pod revocation and expiry are immediate; the cache only short-circuits
+            // known-negative answers.
             State read = read(userId);
             remember(userId, read);
             return activeOrNull(read);
         }
     }
 
-    private static State activeOrNull(State value) {
-        return value != null && value.active() ? value : null;
+    private State activeOrNull(State value) {
+        return value != null && value.expiresAt() != null
+                && value.expiresAt().isAfter(clock.instant()) ? value : null;
     }
 
     /** Publishes a freshly read state for one user, or an empty entry after a write invalidated it. */
     private void remember(String userId, State state) {
         if (!cache.containsKey(userId) && cache.size() >= CACHE_MAX) {
-            // A grant is re-read within 2 s anyway, so dropping the whole cache is safe and keeps
-            // an id supplied by a caller from growing this map without bound.
+            // A negative answer is re-read within 2 s anyway, so dropping the whole cache is safe
+        // and keeps an id supplied by a caller from growing this map without bound.
             cache.clear();
         }
-        cache.put(userId, new Snapshot(state, System.currentTimeMillis()));
+        cache.put(userId, new Snapshot(state, clock.millis()));
     }
 
     @Override
@@ -146,7 +165,7 @@ public class ElevationServiceImpl implements ElevationService {
         }
         int ceiling = Math.clamp(settings.maxElevationMinutes(), MIN_MINUTES, MAX_MINUTES);
         int bounded = Math.clamp(minutes, MIN_MINUTES, ceiling);
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         Instant expires = now.plusSeconds(bounded * 60L);
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
@@ -237,7 +256,7 @@ public class ElevationServiceImpl implements ElevationService {
                 // Marked rather than wiped: the record is the evidence that a window existed, and
                 // the nightly retention task clears it later. The revoking principal is named in the
                 // audit row of the request.
-                values.put(KEY_REVOKED_AT, java.util.Date.from(Instant.now()));
+                values.put(KEY_REVOKED_AT, java.util.Date.from(clock.instant()));
                 resolver.commit();
                 remember(userId, null);
                 return true;
@@ -274,7 +293,7 @@ public class ElevationServiceImpl implements ElevationService {
                     continue;
                 }
                 java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
-                if (expiresAt != null && !expiresAt.toInstant().isAfter(Instant.now())) {
+                if (expiresAt != null && !expiresAt.toInstant().isAfter(clock.instant())) {
                     lapsed.add(state(values, owner, expiresAt.toInstant()));
                 }
             }
@@ -306,7 +325,7 @@ public class ElevationServiceImpl implements ElevationService {
                 return null;
             }
             java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
-            if (expiresAt == null || expiresAt.toInstant().isAfter(Instant.now())) {
+            if (expiresAt == null || expiresAt.toInstant().isAfter(clock.instant())) {
                 return null;
             }
             return state(values, userId, expiresAt.toInstant());
@@ -337,7 +356,7 @@ public class ElevationServiceImpl implements ElevationService {
                 return false;
             }
             java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
-            if (expiresAt == null || expiresAt.toInstant().isAfter(Instant.now())) {
+            if (expiresAt == null || expiresAt.toInstant().isAfter(clock.instant())) {
                 return false;
             }
             String storedId = values.get("id", String.class);

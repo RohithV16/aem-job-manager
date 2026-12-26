@@ -37,7 +37,7 @@ describe('column definitions', () => {
     expect(availableColumns(true)).toContain('sling');
   });
 
-  it('puts Created in the defaults, immediately after the job it belongs to (F6)', () => {
+  it('puts Created in the defaults, immediately after the job it belongs to', () => {
     // The list is a time window: age is a default column, not an offer.
     expect(DEFAULT_COLUMNS).toContain('created');
     expect(availableColumns(false)).toContain('created');
@@ -46,7 +46,7 @@ describe('column definitions', () => {
     expect(isRequiredColumn('created')).toBe(false);
   });
 
-  it('keeps retries out of the default set but on offer (F6/F16)', () => {
+  it('keeps retries out of the default set but on offer', () => {
     // The default grid has to fit a laptop table box; retries is useful, not load-bearing.
     expect(DEFAULT_COLUMNS).not.toContain('retries');
     expect(availableColumns(true)).toEqual(expect.arrayContaining(['retries']));
@@ -84,7 +84,7 @@ describe('normalising a stored list', () => {
     expect(gridFor(['job', 'actions'])).toBe('minmax(200px, 1fr) minmax(96px, 104px)');
   });
 
-  it('gives Created its own track in the default grid (F6)', () => {
+  it('gives Created its own track in the default grid', () => {
     // The template puts the Created track immediately after the job track; it is nominal 120 px
     // and compresses to 96 px at 1280.
     expect(gridFor(['job', 'created'])).toBe('minmax(200px, 1fr) minmax(96px, 120px)');

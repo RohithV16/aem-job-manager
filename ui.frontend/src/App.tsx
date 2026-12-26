@@ -3,8 +3,8 @@ import { AlertTriangle, LogIn, ShieldAlert, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ApiError, deleteSharedView, fetchJobs, grantElevation, listSharedViews, onSessionExpired,
-  revokeElevation, saveSharedView,
+  ApiError, deleteSharedView, fetchJobs, grantElevation, isRateLimitError, listSharedViews,
+  onSessionExpired, revokeElevation, saveSharedView,
 } from './api/client';
 import type { Job, Meta } from './api/types';
 import { useMeta, usePinnedJobs } from './hooks';
@@ -60,20 +60,30 @@ function isSessionError(error: unknown): boolean {
 
 export default function App() {
   /**
-   * F1.2: a 401 after the initial meta load used to show a generic "jobs query failed" banner
+   * A 401 after the initial meta load used to show a generic "jobs query failed" banner
    * forever. Any query error from any request now switches the shell to the sign-in screen.
    */
   const [sessionExpired, setSessionExpired] = useState(false);
+  /** 19: a calm, distinct notice when the server's per-user rate limit is hit. */
+  const [rateLimited, setRateLimited] = useState(false);
+  const rateLimitedRef = useRef(false);
   const metaQuery = useMeta(sessionExpired);
-  const isAdmin = metaQuery.data?.capabilities?.role === 'admin'
-    || Boolean(metaQuery.data?.capabilities?.canViewAudit);
+  // match the server's admin predicate exactly (role === 'admin').
+  const isAdmin = metaQuery.data?.capabilities?.role === 'admin';
   const queryClient = useQueryClient();
   useEffect(() => {
     const unsubscribe = onSessionExpired?.(() => setSessionExpired(true));
     const queryCache = queryClient.getQueryCache();
     const check = () => {
-      if (queryCache.getAll().some((query) => query.state.status === 'error' && isSessionError(query.state.error))) {
-        setSessionExpired(true);
+      const errors = queryCache.getAll()
+        .filter((query) => query.state.status === 'error')
+        .map((query) => query.state.error);
+      const expired = errors.some(isSessionError);
+      if (expired) setSessionExpired(true);
+      const limited = errors.some(isRateLimitError);
+      if (limited !== rateLimitedRef.current) {
+        rateLimitedRef.current = limited;
+        setRateLimited(limited);
       }
     };
     check();
@@ -83,7 +93,7 @@ export default function App() {
       unsubscribe?.();
     };
   }, [queryClient]);
-  // F1.8 removed: anonymous reachability is checked from outside AEM (CI against the Dispatcher
+  // Anonymous reachability is checked from outside AEM (CI against the Dispatcher
   // URL), not by the Author JVM probing its own public URL. About explains the external check.
   // Navigation state lives in the URL: one route object, pushState for deliberate
   // moves, replaceState while typing. See `lib/route.ts` for the contract.
@@ -93,8 +103,9 @@ export default function App() {
   const activeTab = !isAdmin && (tab === 'audit' || tab === 'admin') ? 'jobs' : tab;
   const { applyView, closeJob, openJob, setFilters, setTab } = router;
   const instanceId = (metaQuery.data as Meta | undefined)?.instanceId;
+
   /**
-   * Gap #2 (#1): the team's shared views are for every role — the endpoint has always served
+   * The team's shared views are for every role the endpoint has always served
    * any viewer, and gating the query on admin hid team triage views from the operators who need
    * them most. Only *changing* views is admin-only now (server-enforced in ViewsServlet).
    * Disabled until the instance id is known. A failure is surfaced by the effect below and
@@ -107,7 +118,7 @@ export default function App() {
     staleTime: 60_000,
     retry: 0,
   });
-  /** F4.1: one motion policy — the OS query. Nothing is stored and nothing is offered as a control. */
+  /** One motion policy — the OS query. Nothing is stored and nothing is offered as a control. */
   const { effective: motion } = useMotionPreference();
   /**
    * Appearance follows AEM/Spectrum: when `spectrumTheme` is `darkest` the console adopts the dark
@@ -217,7 +228,7 @@ export default function App() {
    */
   const views = useMemo(() => allViews(sharedViews), [sharedViews]);
   const [announceChanges, setAnnounceChanges] = useState(() => readAnnounceEnabled(instanceId));
-  /** #5: display zone for absolute times. Module state in lib/timezone drives the formatters. */
+  /** display zone for absolute times. Module state in lib/timezone drives the formatters. */
   const [timezone, setTimezone] = useState<TimeZonePref>(() => initTimezonePreference());
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -234,7 +245,7 @@ export default function App() {
     setTimezone(pref);
     writeTimezonePreference(pref);
   }, []);
-  /** #10: this browser's pinned jobs for the sidebar rail. */
+  /** This browser's pinned jobs for the sidebar rail. */
   const [pins, setPins] = useState<PinEntry[]>(() => readPins(instanceId));
   /** Handlers read the current list here and compute outside setState, so StrictMode's double
    *  updater invocation cannot double-toast or double-persist. */
@@ -248,21 +259,21 @@ export default function App() {
   useEffect(() => {
     if (activeTab !== 'trigger' && triggerTemplateId !== null) setTriggerTemplateId(null);
   }, [activeTab, triggerTemplateId]);
-  /** M8: the URL as selectable text when neither clipboard path works on this origin. */
+  /** The URL as selectable text when neither clipboard path works on this origin. */
   const [copyFallback, setCopyFallback] = useState<string | null>(null);
-  /** F3.7: the shell's one polite region and one assertive region. */
+  /** The shell's one polite region and one assertive region. */
   const live = useLiveRegion();
 
   useEffect(() => {
     writeStored(REFRESH_KEY, autoRefresh);
   }, [autoRefresh]);
 
-  // F4.7: toasts live in a small external store, so a toast appearing or timing out does not
+  // Toasts live in a small external store, so a toast appearing or timing out does not
   // re-render the jobs page or the chrome. The callback identity is the module function.
   const notify = notifyToast;
 
   /**
-   * Gap #2: degrade, don't block. A failed views request leaves the built-in presets available and
+   * Degrade, don't block. A failed views request leaves the built-in presets available and
    * says so once — pretending the instance has no shared views would be a lie about what the team
    * saved.
    */
@@ -346,7 +357,7 @@ export default function App() {
   /**
    * The palette's static half: views, tabs, refresh, appearance and copy-link.
    *
-   * L5: memoised on the things that can change it. It used to be called inline in JSX, so every
+   * Memoised on the things that can change it. It used to be called inline in JSX, so every
    * keystroke in the search box and every poll re-read localStorage, re-parsed every saved view
    * and rebuilt ~20 closures, invalidating `CommandPalette`'s own memo each time. The view list is
    * now the merged one (built-in + shared), so a view the team saved is searchable here
@@ -402,7 +413,7 @@ export default function App() {
       group: 'Commands',
       kind: 'command',
       run: () => {
-        // M8: never `navigator.clipboard?.writeText(...).then(...)` — on plain HTTP the object is
+        // Never `navigator.clipboard?.writeText(...).then(...)` — on plain HTTP the object is
         // absent, `undefined.then` throws and the command silently does nothing.
         const url = window.location.href;
         void copyText(url).then((ok) => {
@@ -424,7 +435,7 @@ export default function App() {
   }, []);
 
   /**
-   * F3.6: the palette searches every job in every scope, not only the loaded page. The callback is
+   * The palette searches every job in every scope, not only the loaded page. The callback is
    * stable so the palette's debounce effect does not restart on every render.
    */
   const searchJobs = useCallback(async (query: string, signal: AbortSignal) => {
@@ -463,7 +474,7 @@ export default function App() {
   }, [applySavedView, changeTab]);
 
   /**
-   * Gap #2: "Save view" writes the team view, not a private one.
+   * "Save view" writes the team view, not a private one.
    *
    * The name is deduplicated against everything the bar shows (a save must not make two buttons
    * read the same), the id is a slug of that name, and saving the same name again updates that
@@ -586,7 +597,7 @@ export default function App() {
     writePins(instanceId, next);
   }, [instanceId]);
 
-  // #10: a pin whose live state moved on announces once (when the announcer is on) and its
+  // a pin whose live state moved on announces once (when the announcer is on) and its
   // snapshot follows, so the same change is never announced twice.
   const pinAnnounceSeen = useRef('');
   useEffect(() => {
@@ -677,7 +688,7 @@ export default function App() {
 
   const meta = metaQuery.data as Meta;
 
-  // #1: one saved-views wiring for both mounts (Admin card and the Jobs-page bar). Saving is
+  // one saved-views wiring for both mounts (Admin card and the Jobs-page bar). Saving is
   // admin-only and needs effective write mode, mirroring ViewsServlet.
   const savedViewsProps = {
     views,
@@ -697,7 +708,7 @@ export default function App() {
       data-theme={theme}
       data-motion={motion}
     >
-      {/* M6: the first focusable element on the page, so a keyboard user can jump the header
+      {/* The first focusable element on the page, so a keyboard user can jump the header
           navigation in one press. The target is the main region on both layouts — the list and the
           open job — because the table only exists on one tab with grouping off. */}
       <a className="ajm-skip-link" href="#ajm-main">Skip to the main content</a>
@@ -755,9 +766,19 @@ export default function App() {
         elevationBusy={elevationBusy}
       />
 
-      {/* M8: neither clipboard path worked (plain HTTP, denied permission). A read-only input is
+      {/* Neither clipboard path worked (plain HTTP, denied permission). A read-only input is
           selectable with the keyboard, so the link is still copyable by hand. The live region
           carries the status sentence only: the input and its dismiss button are siblings. */}
+      {rateLimited ? (
+        <div className="ajm-banner ajm-banner--warning ajm-banner--shell" data-rate-limited="true" role="status">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <div>
+            <strong>The console is refreshing too often.</strong>
+            <span> The server is temporarily limiting requests; polling will resume automatically.</span>
+          </div>
+        </div>
+      ) : null}
+
       {copyFallback ? (
         <div className="ajm-banner ajm-banner--info ajm-banner--shell" data-copy-fallback="">
           <div>

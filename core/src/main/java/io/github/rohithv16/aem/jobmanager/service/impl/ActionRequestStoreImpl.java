@@ -59,6 +59,14 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
     private static final String KEY_CREATED = "created";
     private static final String KEY_FINGERPRINT = "fingerprint";
 
+    /**
+     * The outcome of a combined claim + applied-marker read in one service-resolver session.
+     * {@code owner} is the claim token the caller must hold for any subsequent single-commit
+     * completion; it is null when this call did not win the claim.
+     */
+    public record ClaimAttempt(boolean claimed, String owner, boolean hadPrior, Set<String> applied) {
+    }
+
     @Reference
     private ResourceResolverFactory resolverFactory;
 
@@ -113,60 +121,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
             throw new IllegalStateException("The action request store is unavailable.");
         }
         try {
-            String path = path(requestId);
-            Resource existing = resolver.getResource(path);
-            if (existing != null) {
-                ValueMap properties = existing.getValueMap();
-                String status = properties.get(KEY_STATUS, STATUS_IN_PROGRESS);
-                java.util.Date created = properties.get(KEY_CREATED, java.util.Date.class);
-                boolean stale = created == null
-                        || System.currentTimeMillis() - created.getTime() > STALE_CLAIM_MS;
-                // INCOMPLETE is reclaimable at once only when an applied marker exists: it means
-                // the batch ran and its result was not stored, so the retry must skip the marked
-                // jobs rather than wait for a stale window or start over. INCOMPLETE with no
-                // applied marker means the marker write itself failed: which item ran is unknown,
-                // so the claim must never be reclaimed and the action must not run again.
-                boolean incomplete = STATUS_INCOMPLETE.equals(status);
-                boolean hasApplied = !readApplied(properties).isEmpty();
-                if (STATUS_COMPLETED.equals(status)
-                        || (incomplete && !hasApplied)
-                        || (!stale && !incomplete)) {
-                    return false;
-                }
-                // Recover in place: keep the applied markers and restart the clock. A different
-                // fingerprint means the id was reused for another batch: refuse instead of
-                // deleting the old record and silently running the new batch.
-                String stored = properties.get(KEY_FINGERPRINT, String.class);
-                if (stored != null && !stored.equals(fingerprint)) {
-                    return false;
-                } else {
-                    Map<String, Object> reclaim = new LinkedHashMap<>();
-                    reclaim.put(KEY_STATUS, STATUS_IN_PROGRESS);
-                    reclaim.put(KEY_FINGERPRINT, fingerprint);
-                    reclaim.put("action", action);
-                    reclaim.put("actor", actor);
-                    reclaim.put("jobCount", (long) jobCount);
-                    reclaim.put(KEY_CREATED, java.util.Date.from(Instant.now()));
-                    modify(existing, reclaim);
-                    resolver.commit();
-                    return true;
-                }
-            }
-            // The store itself is broken (missing path or ACL). That is not a conflict, and it
-            // must be loud: claim()'s caller maps a throw to 503 REQUEST_STORE_UNAVAILABLE. The
-            // session is reverted once, by the RuntimeException handler below.
-            Resource parent = ensureParentOrThrow(resolver, requestId);
-            Map<String, Object> properties = new LinkedHashMap<>();
-            properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
-            properties.put(KEY_STATUS, STATUS_IN_PROGRESS);
-            properties.put(KEY_FINGERPRINT, fingerprint);
-            properties.put("action", action);
-            properties.put("actor", actor);
-            properties.put("jobCount", (long) jobCount);
-            properties.put(KEY_CREATED, java.util.Date.from(Instant.now()));
-            resolver.create(parent, requestId, properties);
-            resolver.commit();
-            return true;
+            return claimOn(resolver, requestId, fingerprint, action, actor, jobCount) != null;
         } catch (PersistenceException exception) {
             resolver.revert();
             // A concurrent submission creates the same node first - that is a race, and the loser
@@ -178,6 +133,142 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
             throw exception;
         } finally {
             resolver.close();
+        }
+    }
+
+    /**
+     * One-session claim + applied read, reducing an action's resolver logins from 4-5 to 2
+     * (this call and {@link #completeWithMarker}). A failed marker read abandons a fresh claim or
+     * marks a reclaimed claim incomplete in the same session, exactly as the interface callers do.
+     */
+    public ClaimAttempt claimAndReadApplied(String requestId, String fingerprint, String action,
+                                            String actor, int jobCount) {
+        ResourceResolver resolver = serviceResolver();
+        if (resolver == null) {
+            throw new IllegalStateException("The action request store is unavailable.");
+        }
+        try {
+            boolean hadPrior = resolver.getResource(path(requestId)) != null;
+            String owner = claimOn(resolver, requestId, fingerprint, action, actor, jobCount);
+            if (owner == null) {
+                return new ClaimAttempt(false, null, hadPrior, Set.of());
+            }
+            Set<String> markers;
+            try {
+                Resource node = resolver.getResource(path(requestId));
+                markers = node == null ? Set.of() : readApplied(node.getValueMap());
+            } catch (RuntimeException exception) {
+                LOG.warn("Unable to read applied markers for action request {}", requestId, exception);
+                writeFailureState(resolver, requestId, hadPrior);
+                throw new IllegalStateException(
+                        "Unable to read the applied markers for this request.", exception);
+            }
+            return new ClaimAttempt(true, owner, hadPrior, markers);
+        } catch (PersistenceException exception) {
+            resolver.revert();
+            LOG.warn("Unable to claim action request {}", requestId, exception);
+            return new ClaimAttempt(false, null, false, Set.of());
+        } catch (RuntimeException exception) {
+            resolver.revert();
+            throw exception;
+        } finally {
+            resolver.close();
+        }
+    }
+
+        /** Renews the lease of a claim still owned by {@code owner} (heartbeat for long work). */
+    public boolean renewLease(String requestId, String owner) {
+        ResourceResolver resolver = serviceResolver();
+        if (resolver == null) {
+            return false;
+        }
+        try {
+            return ClaimService.renew(resolver, path(requestId), owner);
+        } catch (PersistenceException exception) {
+            resolver.revert();
+            LOG.warn("Unable to renew the lease of action request {}", requestId, exception);
+            return false;
+        } finally {
+            resolver.close();
+        }
+    }
+
+    /**
+     * Atomic ownership acquisition, returning the new owner token or null when the id is already
+     * held, completed, fail-closed incomplete, or lost to a concurrent claimant.
+     */
+    private String claimOn(ResourceResolver resolver, String requestId, String fingerprint,
+                           String action, String actor, int jobCount) throws PersistenceException {
+        String path = path(requestId);
+        String owner = ClaimService.newOwner();
+        Resource existing = resolver.getResource(path);
+        if (existing != null) {
+            ValueMap properties = existing.getValueMap();
+            String status = properties.get(KEY_STATUS, STATUS_IN_PROGRESS);
+            boolean stale = ClaimService.isStale(properties, STALE_CLAIM_MS);
+                // INCOMPLETE is reclaimable at once only when an applied marker exists: it means
+                // the batch ran and its result was not stored, so the retry must skip the marked
+                // jobs rather than wait for a stale window or start over. INCOMPLETE with no
+                // applied marker means the marker write itself failed: which item ran is unknown,
+                // so the claim must never be reclaimed and the action must not run again.
+            boolean incomplete = STATUS_INCOMPLETE.equals(status);
+            boolean hasApplied = !readApplied(properties).isEmpty();
+            if (STATUS_COMPLETED.equals(status)
+                    || (incomplete && !hasApplied)
+                    || (!stale && !incomplete)) {
+                return null;
+            }
+                // Recover in place: keep the applied markers and restart the clock. A different
+                // fingerprint means the id was reused for another batch: refuse instead of
+                // deleting the old record and silently running the new batch.
+            String stored = properties.get(KEY_FINGERPRINT, String.class);
+            if (stored != null && !stored.equals(fingerprint)) {
+                return null;
+            }
+            Map<String, Object> reclaim = new LinkedHashMap<>();
+            reclaim.put(KEY_STATUS, STATUS_IN_PROGRESS);
+            reclaim.put(KEY_FINGERPRINT, fingerprint);
+            reclaim.put("action", action);
+            reclaim.put("actor", actor);
+            reclaim.put("jobCount", (long) jobCount);
+            reclaim.put(KEY_CREATED, java.util.Date.from(Instant.now()));
+            // Commit the new owner, then refresh and re-read: a concurrent reclaimer sees the
+        // different owner/lease and loses instead of both executing the batch.
+            return ClaimService.reclaim(resolver, path, existing, owner, reclaim) ? owner : null;
+        }
+            // The store itself is broken (missing path or ACL). That is not a conflict, and it
+        // must be loud: claim's caller maps a throw to 503 REQUEST_STORE_UNAVAILABLE.
+        Resource parent = ensureParentOrThrow(resolver, requestId);
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
+        properties.put(KEY_STATUS, STATUS_IN_PROGRESS);
+        properties.put(KEY_FINGERPRINT, fingerprint);
+        properties.put("action", action);
+        properties.put("actor", actor);
+        properties.put("jobCount", (long) jobCount);
+        properties.put(KEY_CREATED, java.util.Date.from(Instant.now()));
+        return ClaimService.create(resolver, path, () -> parent, requestId, properties, owner)
+                ? owner : null;
+    }
+
+    private void writeFailureState(ResourceResolver resolver, String requestId, boolean hadPrior) {
+        try {
+            Resource node = resolver.getResource(path(requestId));
+            if (node == null) {
+                return;
+            }
+            if (!hadPrior) {
+                resolver.delete(node);
+            } else {
+                Map<String, Object> values = new LinkedHashMap<>();
+                values.put(KEY_STATUS, STATUS_INCOMPLETE);
+                values.put("incompleteAt", java.util.Date.from(Instant.now()));
+                modify(node, values);
+            }
+            resolver.commit();
+        } catch (Exception exception) {
+            LOG.warn("Unable to release failed action request {}", requestId, exception);
+            resolver.revert();
         }
     }
 
@@ -250,6 +341,18 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
 
     @Override
     public boolean complete(String requestId, JobDtos.ActionResponse response) {
+        return completeWithMarker(requestId, null, null, response);
+    }
+
+    /**
+     * Collapses the applied-item marker and the stored response into a single commit, closing the
+     * crash window between {@code markApplied} and {@code complete}.
+     *
+     * <p>When a non-null {@code owner} is given, a claim that was stolen by a concurrent reclaim
+     * cannot be completed by the loser: it returns false so the caller fails closed.</p>
+     */
+    public boolean completeWithMarker(String requestId, String owner, String jobId,
+                                      JobDtos.ActionResponse response) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return false;
@@ -260,10 +363,26 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 LOG.warn("Unable to store the result of action request {}: the claim is gone", requestId);
                 return false;
             }
+            ValueMap stored = node.getValueMap();
+            if (stored != null && STATUS_COMPLETED.equals(stored.get(KEY_STATUS, String.class))) {
+                LOG.warn("Action request {} is already completed", requestId);
+                return false;
+            }
+            if (owner != null && (stored == null || !ClaimService.isOwnedBy(stored, owner))) {
+                LOG.warn("Action request {} is no longer owned by this caller", requestId);
+                return false;
+            }
             Map<String, Object> properties = new LinkedHashMap<>();
             properties.put(KEY_STATUS, STATUS_COMPLETED);
             properties.put("result", Json.MAPPER.writeValueAsString(response));
             properties.put("completed", java.util.Date.from(Instant.now()));
+            if (jobId != null && !jobId.isBlank()) {
+                Set<String> applied = stored == null ? new LinkedHashSet<>()
+                        : new LinkedHashSet<>(readApplied(stored));
+                if (applied.add(jobId)) {
+                    properties.put(APPLIED_PROPERTY, applied.toArray(new String[0]));
+                }
+            }
             modify(node, properties);
             resolver.commit();
             return true;

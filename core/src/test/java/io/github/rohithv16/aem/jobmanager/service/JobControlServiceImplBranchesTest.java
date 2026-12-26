@@ -353,7 +353,7 @@ class JobControlServiceImplBranchesTest {
         Job job = job(JOB_ID, Job.JobState.ERROR);
         Job retried = job("job-2", Job.JobState.QUEUED);
         when(jobManager.getJobById(JOB_ID)).thenReturn(job);
-        when(jobManager.retryJobById(JOB_ID)).thenReturn(retried);
+        stubCreateJob(retried);
         store.claimGranted = true;
         store.completeOk = false;
 
@@ -371,7 +371,10 @@ class JobControlServiceImplBranchesTest {
     void retryReportsWhenTheJobManagerRefusesToQueueTheJob() {
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
-        when(jobManager.retryJobById(JOB_ID)).thenReturn(null);
+        JobBuilder builder = mock(JobBuilder.class);
+        when(jobManager.createJob(TOPIC)).thenReturn(builder);
+        when(builder.properties(any())).thenReturn(builder);
+        when(builder.add()).thenReturn(null);
 
         JobDtos.ActionResponse response = service.execute(
                 request("RETRY", List.of(JOB_ID), "a reason"), admin(), context());
@@ -433,13 +436,13 @@ class JobControlServiceImplBranchesTest {
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         Job retried = job("job-2", Job.JobState.QUEUED);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
-        when(jobManager.retryJobById(JOB_ID)).thenReturn(retried);
+        stubCreateJob(retried);
         store.markAppliedOk = false;
         String requestId = "6f1e0c64-2f3e-4c62-9d6a-8a1f0f0e1235";
         JobDtos.ActionRequest request = new JobDtos.ActionRequest("RETRY", List.of(JOB_ID),
                 "a reason", false, requestId);
         assertThrows(ApiException.class, () -> service.execute(request, admin(), context()));
-        verify(jobManager, times(1)).retryJobById(JOB_ID);
+        verify(jobManager, times(1)).createJob(TOPIC);
 
         store.claimGranted = false;
         store.entry = new ActionRequestStore.Entry(ActionRequestStore.STATUS_INCOMPLETE,
@@ -449,7 +452,7 @@ class JobControlServiceImplBranchesTest {
 
         assertEquals(409, retry.status());
         assertEquals("REQUEST_APPLIED_UNRECORDED", retry.code());
-        verify(jobManager, times(1)).retryJobById(JOB_ID);
+        verify(jobManager, times(1)).createJob(TOPIC);
     }
 
     @Test
@@ -501,7 +504,7 @@ class JobControlServiceImplBranchesTest {
     void anUnexpectedFailureBecomesAFixedSentenceThatLeaksNothing() {
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
-        when(jobManager.retryJobById(JOB_ID)).thenThrow(new IllegalStateException("repo path /x/y"));
+        when(jobManager.createJob(TOPIC)).thenThrow(new IllegalStateException("repo path /x/y"));
 
         JobDtos.ActionOutcome outcome = service.execute(
                 request("RETRY", List.of(JOB_ID), "a reason"), admin(), context()).results().get(0);
@@ -619,6 +622,13 @@ class JobControlServiceImplBranchesTest {
         when(job.getResultMessage()).thenReturn("boom");
         when(job.getPropertyNames()).thenReturn(Set.of());
         return job;
+    }
+
+    private void stubCreateJob(Job created) {
+        JobBuilder builder = mock(JobBuilder.class);
+        when(jobManager.createJob(TOPIC)).thenReturn(builder);
+        when(builder.properties(any())).thenReturn(builder);
+        when(builder.add()).thenReturn(created);
     }
 
     private void set(String field, Object value) throws Exception {

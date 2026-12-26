@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * F6.6: one audit record in sink-neutral form.
+ * One audit record in sink-neutral form.
  *
  * <p>Carries the labels the plan requires ({@code tier}, {@code requestId}) so a SIEM can
  * attribute a record without parsing the message. There is no payload: only the audit fields,
@@ -46,9 +46,15 @@ public record SinkRecord(String action, String actor, String role, String jobId,
         try {
             return Json.MAPPER.writeValueAsString(body);
         } catch (Exception exception) {
-            // A sink must never be the reason an audit call fails. Degrade to a fixed line.
-            return "{\"schemaVersion\":1,\"created\":" + created + ",\"action\":\""
-                    + (action == null ? "UNKNOWN" : action.replace("\"", "")) + "\"}";
-        }
+            return fallbackJson();
+    }
+}
+
+        /** Single-line emergency JSON used only when normal serialisation fails. */
+    public String fallbackJson() {
+        String safeAction = action == null ? "UNKNOWN"
+                : action.replaceAll("[\\p{Cntrl}\"]", "");
+        return "{\"schemaVersion\":1,\"created\":" + created + ",\"action\":\""
+                + safeAction + "\"}";
     }
 }

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { TableSkeleton } from '../components/TableSkeleton';
 import { DEFAULT_COLUMNS } from '../lib/columns';
 
-describe('table skeleton (F4.6)', () => {
+describe('table skeleton', () => {
   it('is a busy grid with the real column shape and an announced loading state', () => {
     const { container } = render(<TableSkeleton columns={DEFAULT_COLUMNS} density="comfortable" rows={5} />);
     const table = screen.getByRole('grid', { name: 'Jobs' });

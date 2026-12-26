@@ -104,7 +104,7 @@ describe('shared views', () => {
   });
 });
 
-describe('shared views restore every filter they stored (M3)', () => {
+describe('shared views restore every filter they stored', () => {
   const scoped = {
     ...defaultFilters,
     scope: 'ootb',

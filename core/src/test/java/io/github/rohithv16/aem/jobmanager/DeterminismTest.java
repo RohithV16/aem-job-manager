@@ -10,7 +10,7 @@ import java.util.TimeZone;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * F8.7: the suite must give the same answer on a UTC CI box and an IST workstation. Surefire pins
+ * The suite must give the same answer on a UTC CI box and an IST workstation. Surefire pins
  * {@code user.timezone=UTC} and {@code user.language=en}/{@code user.country=US}; this test fails
  * loudly if that contract is removed.
  *

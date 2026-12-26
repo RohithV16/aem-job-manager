@@ -30,6 +30,13 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -55,8 +62,17 @@ public class JobQueryServiceImpl implements JobQueryService {
 
     private static final Logger LOG = LoggerFactory.getLogger(JobQueryServiceImpl.class);
     private static final int CACHE_MAX = 64;
+    /** Age bound for cache entries when the size ceiling is reached. */
+    private static final long CACHE_MAX_AGE_MS = 60_000L;
     /** Facet counts are reused for at least this long even when the page cache is shorter. */
     private static final long FACET_CACHE_MIN_MS = 10_000L;
+    /** Global cap on (topic, state) findJobs pairs per request. */
+    private static final int MAX_SCAN_PAIRS = 32;
+    /** Global cap on rows requested per findJobs call. */
+    private static final int MAX_PROBE = 2000;
+    /** Bounded fan-out across (topic, state) pairs. */
+    private static final int SCAN_CONCURRENCY = 8;
+    private static final long SCAN_TIMEOUT_SECONDS = 30L;
 
     /**
      * One unit of this scale is larger than any epoch-millis created value, so a composite
@@ -73,6 +89,14 @@ public class JobQueryServiceImpl implements JobQueryService {
 
     /** The one refusal message for a caller without read access. */
     private static final String ACCESS_DENIED = "You do not have access to the jobs console.";
+
+    /**
+     * Shared validator for the caller-side entry points ({@code /detail}, {@code /explain}): Sling's
+     * {@code getJobById} interpolates the id into an XPath predicate without ISO-9075 escaping.
+     */
+    public static boolean isValid(String jobId) {
+        return JobIds.isValid(jobId);
+    }
 
     /**
      * The states this endpoint accepts. {@code state=} takes both the projected console states and the
@@ -97,6 +121,14 @@ public class JobQueryServiceImpl implements JobQueryService {
     private static final String KEY_STOPPED = "stopped";
     private static final String KEY_SUCCEEDED = "succeeded";
     private static final String SCOPE_CUSTOM = "custom";
+
+            /** Deterministic issue order used for both sorting and the grouped keyset cursor. */
+    private static final Comparator<JobDtos.Issue> ISSUE_ORDER = Comparator
+            .comparingInt(JobDtos.Issue::count).reversed()
+            .thenComparing(JobDtos.Issue::lastSeen,
+                    Comparator.nullsLast(Comparator.reverseOrder()))
+            .thenComparing(JobDtos.Issue::fingerprint,
+                    Comparator.nullsLast(Comparator.naturalOrder()));
 
     /**
      * Optional: the stamp is diagnostic, so an unbound settings service must degrade to
@@ -125,21 +157,9 @@ public class JobQueryServiceImpl implements JobQueryService {
     @Reference
     private OwnershipRegistry ownership;
 
-    private final Map<String, Cached> cache = Collections.synchronizedMap(
-            new LinkedHashMap<>(16, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Cached> eldest) {
-                    return size() > CACHE_MAX;
-                }
-            });
-
-    private final Map<String, FacetCached> facetCache = Collections.synchronizedMap(
-            new LinkedHashMap<>(16, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, FacetCached> eldest) {
-                    return size() > CACHE_MAX;
-                }
-            });
+    // ConcurrentHashMap with bounded size and age eviction: no single LRU monitor on every cache hit.
+    private final Map<String, Cached> cache = new ConcurrentHashMap<>();
+    private final Map<String, FacetCached> facetCache = new ConcurrentHashMap<>();
 
     private record Cached(long at, JobDtos.ListResponse response) {
     }
@@ -168,7 +188,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
         JobDtos.ListResponse response = query(query, capabilities, export);
         if (settings.queryCacheSeconds() > 0) {
-            cache.put(key, new Cached(System.currentTimeMillis(), response));
+            putBounded(cache, key, new Cached(System.currentTimeMillis(), response), Cached::at);
         }
         return response;
     }
@@ -181,7 +201,11 @@ public class JobQueryServiceImpl implements JobQueryService {
         if (jobId == null || jobId.isBlank()) {
             throw ApiException.badRequest("A job id is required.");
         }
-        Job job = jobManager.getJobById(jobId);
+        if (!isValid(jobId.trim())) {
+        // A 404 rather than 400 so the endpoint cannot be used to probe id syntax or existence.
+            throw ApiException.notFound("The job is not available in this console.");
+        }
+        Job job = jobManager.getJobById(jobId.trim());
         if (job == null) {
             throw ApiException.notFound("The job is no longer available in the job manager.");
         }
@@ -367,10 +391,8 @@ public class JobQueryServiceImpl implements JobQueryService {
             }
         }
         if (!query.rawStates().isEmpty()) {
-            // A raw state is narrower than the bucket it belongs to, so it replaces the FAILED
-            // expansion rather than adding to it.
-            types.removeAll(java.util.EnumSet.of(JobManager.QueryType.ERROR,
-                    JobManager.QueryType.GIVEN_UP, JobManager.QueryType.DROPPED));
+            // A raw state widens the query (OR with the bucket): state=FAILED&state=GIVEN_UP must
+                // never narrow state=FAILED. On its own, a raw state still selects exactly one type.
             for (String raw : query.rawStates()) {
                 // The accepted raw states are the platform's own query types; an unknown value
                 // still means "scan everything" rather than silently scanning nothing.
@@ -400,23 +422,26 @@ public class JobQueryServiceImpl implements JobQueryService {
         // Keep the repository scan window independent of the display page size: lowering UI
         // pagination (e.g. 50 rows/page) must not shrink the scan cap down to 250 and falsely
         // truncate small result sets.
-        int perQuery = queryCeiling;
+        // bound the per-query probe independently of the configured export ceiling so a
+        // single request cannot materialise millions of Job objects.
+        int perQuery = Math.min(queryCeiling, MAX_PROBE);
         List<TopicStatistics> topicStats = topicStatisticsSnapshot();
         // Ask for one more than the window: `size() == perQuery` is a complete scan, and treating it
-        // as truncation warned on every query that happened to land exactly on the limit (L3).
+        // As truncation warned on every query that happened to land exactly on the limit.
         int probe = perQuery + 1;
         // Deduplicated: a FAILED filter fans out to three query types, and three identical
         // truncation lines say nothing a single one does not.
         Set<String> warnings = new LinkedHashSet<>();
         List<String> scopes = scopes(scanAllTopics, scanTopics);
-        Scan scan = scan(query, scope, queryTypes(query), scopes, probe, capabilities);
+        List<JobManager.QueryType> types = queryTypes(query);
+        Scan scan = scan(query, scope, types, scopes, probe, capabilities);
         if (scan.attempts() > 0 && scan.successes() == 0) {
             throw ApiException.unavailable("Sling jobs are temporarily unavailable.");
         }
         warnings.addAll(scan.warnings());
         List<Observed> observed = scan.rows();
         boolean truncated = scan.truncated();
-        // M1: `partial` means a query actually failed. Truncation is routine and is reported by
+        // `partial` means a query actually failed. Truncation is routine and is reported by
         // pagination.truncated plus its warning; folding the two together trained operators to
         // ignore the banner.
         boolean failedQuery = scan.failed();
@@ -428,17 +453,21 @@ public class JobQueryServiceImpl implements JobQueryService {
 
         List<Observed> filtered = filterRows(query, observed);
 
-        // M2: counted AFTER both state filters, from the same list `pagination.available` is
+        // Counted AFTER both state filters, from the same list `pagination.available` is
         // derived from, so the KPI strip and the footer cannot report two totals for one query.
         Map<String, Integer> summary = summarize(filtered);
         // Counted BEFORE the state filter, so a chip can say how many jobs selecting it would show.
         // The scan itself is narrowed by state (queryTypes), so this needs its own pass over the
         // types the filter excluded - and only when a filter is actually applied.
+        boolean primaryCoversFacets = types.contains(JobManager.QueryType.ALL)
+                && types.contains(JobManager.QueryType.HISTORY) && !truncated;
         Map<String, Integer> countsByState =
                 query.states().isEmpty() && query.rawStates().isEmpty()
                         ? summary
-                        : facetCountsCached(query, scope, scanTopics, scanAllTopics, perQuery,
-                                capabilities);
+                        : primaryCoversFacets
+                                ? summarize(observed)
+                                : facetCountsCached(query, scope, scanTopics, scanAllTopics,
+                                        perQuery, capabilities);
 
         if (query.grouping() && query.fingerprint() == null) {
             return groupedResponse(query, filtered, summary, countsByState,
@@ -497,12 +526,10 @@ public class JobQueryServiceImpl implements JobQueryService {
 
     private List<Observed> filterRows(JobQuery query, List<Observed> observed) {
         List<Observed> filtered = new ArrayList<>(observed);
-        if (!query.states().isEmpty()) {
-            filtered.removeIf(item -> !query.states().contains(item.state));
-        }
-        if (!query.rawStates().isEmpty()) {
-            // GIVEN_UP / DROPPED narrow the FAILED bucket to one raw Sling state.
-            filtered.removeIf(item -> !query.rawStates().contains(JobMapper.rawState(item.job)));
+            // Buckets and raw states are a union: a raw state never narrows a bucket query.
+        if (!query.states().isEmpty() || !query.rawStates().isEmpty()) {
+            filtered.removeIf(item -> !query.states().contains(item.state)
+                    && !query.rawStates().contains(JobMapper.rawState(item.job)));
         }
         if (query.grouping() && query.fingerprint() != null) {
             // Members of one issue: same rows, narrowed by the fingerprint that produced them.
@@ -518,7 +545,7 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     /**
-     * F2.4: one row per fingerprint. The sample job is the first member in the requested sort, so
+     * One row per fingerprint. The sample job is the first member in the requested sort, so
      * "open the sample" is the job the operator would have opened first anyway. The summary is
      * untouched by grouping: the footer still counts jobs, not issues.
      */
@@ -534,18 +561,16 @@ public class JobQueryServiceImpl implements JobQueryService {
                                                  boolean partial, List<TopicStatistics> topicStats) {
         List<Observed> sorted = sort(filtered, query);
         List<JobDtos.Issue> issues = issuesFor(groupFailures(sorted), truncated);
-        issues.sort(java.util.Comparator
-                .comparingInt(JobDtos.Issue::count).reversed()
-                .thenComparing(JobDtos.Issue::lastSeen,
-                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())));
+        issues.sort(ISSUE_ORDER);
         int available = issues.size();
-        int from = Math.min(groupedFrom(cursor, cursorExpired), available);
+        int from = Math.min(groupedStart(cursor, cursorExpired, issues), available);
         int to = Math.min(from + query.limit(), available);
         Map<String, JobDtos.QueueState> queueCache = new HashMap<>();
         List<JobDtos.Job> samples = sampleJobs(sorted, issues.subList(from, to), query, capabilities,
                 queueCache);
-        String nextToken = to < available && !issues.isEmpty()
-                ? CursorCodec.encode(query, String.valueOf(to), "issue-" + to)
+        JobDtos.Issue last = to > from ? issues.get(to - 1) : null;
+        String nextToken = to < available && last != null
+                ? CursorCodec.encode(query, groupedKey(last), "issue:" + last.fingerprint())
                 : null;
         JobDtos.Pagination pagination = new JobDtos.Pagination(samples.size(), available, to < available,
                 truncated, Instant.now().toString(), nextToken, cursorExpired,
@@ -612,17 +637,62 @@ public class JobQueryServiceImpl implements JobQueryService {
         return last;
     }
 
-    private static int groupedFrom(CursorCodec.Decoded cursor, boolean cursorExpired) {
+    /**
+     * Keyset position for grouped pages: the (count, lastSeen, fingerprint) of the last issue on
+     * the previous page. Inserting a new high-count issue between requests cannot shift later
+     * pages, unlike the old integer offset tokens which are still accepted for compatibility.
+     */
+    private static String groupedKey(JobDtos.Issue issue) {
+        return issue.count() + "|" + (issue.lastSeen() == null ? "" : issue.lastSeen())
+                + "|" + issue.fingerprint();
+    }
+
+    private static int groupedStart(CursorCodec.Decoded cursor, boolean cursorExpired,
+                                    List<JobDtos.Issue> issues) {
         if (cursor == null || cursorExpired) {
             return 0;
         }
-        // Grouped pages carry the offset consumed so far in the cursor key; a cursor from a
-        // different filter/sort is reported as expired and starts at the top.
+        String key = cursor.key();
+        String jobId = cursor.jobId();
+        if (key != null && key.matches("^-?\\d+$")
+                && jobId != null && jobId.matches("^issue-\\d+$")) {
+                // Backward compatibility with offset tokens minted by older builds.
         try {
-            return Math.max(0, Integer.parseInt(cursor.key() == null ? "0" : cursor.key()));
+                return Math.max(0, Integer.parseInt(key));
         } catch (NumberFormatException exception) {
             return 0;
         }
+        }
+        if (key == null) {
+            return 0;
+        }
+        String[] parts = key.split("\\|", -1);
+        if (parts.length != 3) {
+            return 0;
+        }
+        int count;
+        try {
+            count = Integer.parseInt(parts[0]);
+        } catch (NumberFormatException exception) {
+            return 0;
+        }
+        String lastSeen = parts[1].isEmpty() ? null : parts[1];
+        String lastFingerprint = parts[2];
+        // Resume strictly after the last issue from the previous page, even if new high-count
+            // issues appeared ahead of it between requests.
+        for (int index = 0; index < issues.size(); index++) {
+            if (lastFingerprint.equals(issues.get(index).fingerprint())) {
+                return Math.min(index + 1, issues.size());
+            }
+        }
+        JobDtos.Issue boundary = new JobDtos.Issue(lastFingerprint, null, null, count, 0, false,
+                null, lastSeen, null, null, null);
+        for (int index = 0; index < issues.size(); index++) {
+            if (ISSUE_ORDER.compare(issues.get(index), boundary) > 0) {
+                return index;
+            }
+        }
+        return issues.size();
     }
 
     private List<JobDtos.Job> sampleJobs(List<Observed> sorted, List<JobDtos.Issue> page,
@@ -662,7 +732,7 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     /**
-     * F2.1: the clone this job produced, if any. Only the detail path pays for this lookup; the list
+     * The clone this job produced, if any. Only the detail path pays for this lookup; the list
      * stays one query per topic so a page of 500 rows does not become 500 extra job lookups.
      */
     @SuppressWarnings("java:S1168")
@@ -753,7 +823,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         return true;
     }
 
-    /** F5.6: annotation only. Returns null when nothing owns the topic. */
+    /** Annotation only. Returns null when nothing owns the topic. */
     private OwnershipRegistry.Ownership ownershipFor(String topic) {
         try {
             return ownership == null ? null : ownership.forTopic(topic, catalog.isCustom(topic));
@@ -800,7 +870,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
         String needle = search.toLowerCase(Locale.ROOT);
         StringBuilder text = new StringBuilder();
-        // SEC-13: search runs over the same redacted text the DTO returns. Matching the raw result
+        // Search runs over the same redacted text the DTO returns. Matching the raw result
         // message would let a caller confirm a secret by searching for its prefix.
         text.append(job.getId()).append(' ')
                 .append(job.getTopic()).append(' ')
@@ -1115,7 +1185,7 @@ public class JobQueryServiceImpl implements JobQueryService {
             return settings.defaultScope();
         }
         if (scope.trim().toLowerCase(Locale.ROOT).startsWith("site:")) {
-            // F5.6: the site filter is part of the scope string, resolved by the ownership
+            // The site filter is part of the scope string, resolved by the ownership
             // registry per job; it must survive normalization unchanged.
             return scope.trim();
         }
@@ -1188,53 +1258,120 @@ public class JobQueryServiceImpl implements JobQueryService {
         return scanAllTopics ? java.util.Collections.singletonList(null) : scanTopics;
     }
 
+    private record ScanPair(String topic, JobManager.QueryType type) {
+    }
+
     /**
-     * One pass over the topic x query-type grid, de-duplicated by job id and narrowed by the
-     * query's own scope, time and search filters.
+     * One bounded, concurrency-limited pass over the topic x query-type grid, merged in submission
+     * order and de-duplicated by job id, narrowed by the query's own scope, time and search filters.
      *
-     * <p>The list request and the facet pass count the same rows the same way; they differ only in
-     * which query types they ask for. Two copies of this loop let the two definitions of "a job in
-     * this window" drift, which is exactly what the KPI chips and the table must not do.</p>
+     * <p>Each Sling {@code findJobs} call opens its own resolver, so a virtual-thread fan-out with a
+     * semaphore keeps wall-clock latency near the slowest single scan without unbounded concurrency.
+     * The global caps on pairs and probe size keep a wide request from materialising millions of Job
+     * objects; exceeding them sets {@code truncated} and adds a warning.</p>
      *
      * @param limit the per-query row cap; reaching it means the window is truncated
      */
     private Scan scan(JobQuery query, String scope, List<JobManager.QueryType> types,
                       List<String> scopes, int limit, JobDtos.Capabilities capabilities) {
-        ScanState state = new ScanState();
+        List<ScanPair> pairs = new ArrayList<>();
         for (String topic : scopes) {
             for (JobManager.QueryType type : types) {
-                scanOne(query, scope, topic, type, limit, capabilities, state);
+                pairs.add(new ScanPair(topic, type));
+            }
+        }
+        ScanState state = new ScanState();
+        if (pairs.size() > MAX_SCAN_PAIRS) {
+            pairs = new ArrayList<>(pairs.subList(0, MAX_SCAN_PAIRS));
+            state.truncated = true;
+            state.warnings.add("The query exceeded the " + MAX_SCAN_PAIRS
+                    + " topic/state scan limit; narrow the scope or filters to see the rest.");
+        }
+        Semaphore permits = new Semaphore(SCAN_CONCURRENCY);
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        boolean timedOutOrInterrupted = false;
+        try {
+            List<CompletableFuture<ScanResult>> futures = new ArrayList<>(pairs.size());
+            for (ScanPair pair : pairs) {
+                futures.add(CompletableFuture.supplyAsync(() -> {
+                    try {
+                        permits.acquire();
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        return new ScanResult();
+                    }
+                    try {
+                        return scanOne(query, scope, pair.topic(), pair.type(), limit, capabilities);
+                    } finally {
+                        permits.release();
+                    }
+                }, executor));
+            }
+            try {
+                CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                        .get(SCAN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            } catch (TimeoutException exception) {
+                timedOutOrInterrupted = true;
+                state.truncated = true;
+                state.failed = true;
+                state.warnings.add("The job query timed out before every topic/state scan "
+                        + "completed; narrow the filters to see the rest.");
+                futures.forEach(future -> future.cancel(true));
+            } catch (java.util.concurrent.ExecutionException exception) {
+                state.failed = true;
+                state.warnings.add("A topic/state scan failed; narrow the filters and retry.");
+                futures.forEach(future -> future.cancel(true));
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                timedOutOrInterrupted = true;
+                state.failed = true;
+                state.warnings.add("The job query was interrupted.");
+                futures.forEach(future -> future.cancel(true));
+            }
+                // Deterministic merge in submission order.
+            for (CompletableFuture<ScanResult> future : futures) {
+                if (future.isDone() && !future.isCompletedExceptionally() && !future.isCancelled()) {
+                    state.merge(future.join());
+                }
+            }
+        } finally {
+            if (timedOutOrInterrupted) {
+                executor.shutdownNow();
+            } else {
+                executor.shutdown();
             }
         }
         return new Scan(state.rows, state.warnings, state.truncated, state.failed, state.attempts,
                 state.successes, state.seen.size());
     }
 
-    private void scanOne(JobQuery query, String scope, String topic, JobManager.QueryType type,
-            int limit, JobDtos.Capabilities capabilities, ScanState state) {
-        state.attempts++;
+    private ScanResult scanOne(JobQuery query, String scope, String topic, JobManager.QueryType type,
+            int limit, JobDtos.Capabilities capabilities) {
+        ScanResult result = new ScanResult();
+        result.attempts++;
         try {
             Collection<Job> jobs = find(type, topic, limit);
             if (jobs != null) {
                 if (jobs.size() >= limit) {
-                    state.truncated = true;
-                    state.warnings.add("The " + type.name().toLowerCase(Locale.ROOT)
+                    result.truncated = true;
+                    result.warnings.add("The " + type.name().toLowerCase(Locale.ROOT)
                             + " window for " + (topic == null ? "all topics" : catalog.label(topic))
                             + " reached the " + (limit - 1)
                             + " job limit; narrow the filters to see the rest.");
                 }
-                collect(jobs, query, scope, state.seen, state.rows, capabilities);
+                collect(jobs, query, scope, result.seen, result.rows, capabilities);
             }
-            state.successes++;
+            result.successes++;
         } catch (RuntimeException exception) {
             LOG.debug("Job query failed for topic {} and type {}", topic, type, exception);
-            state.failed = true;
-            state.warnings.add("Unable to load " + type.name().toLowerCase(Locale.ROOT) + " jobs"
+            result.failed = true;
+            result.warnings.add("Unable to load " + type.name().toLowerCase(Locale.ROOT) + " jobs"
                     + (topic == null ? "" : " for " + catalog.label(topic)) + ".");
         }
+        return result;
     }
 
-    private static final class ScanState {
+    private static final class ScanResult {
         private final List<Observed> rows = new ArrayList<>();
         private final Set<String> warnings = new LinkedHashSet<>();
         private final Set<String> seen = new HashSet<>();
@@ -1244,9 +1381,35 @@ public class JobQueryServiceImpl implements JobQueryService {
         private boolean failed;
     }
 
+    private static final class ScanState {
+        private final List<Observed> rows = new ArrayList<>();
+        private final Set<String> rowIds = new HashSet<>();
+        private final Set<String> warnings = new LinkedHashSet<>();
+        private final Set<String> seen = new HashSet<>();
+        private int attempts;
+        private int successes;
+        private boolean truncated;
+        private boolean failed;
+
+        private void merge(ScanResult result) {
+            for (Observed row : result.rows) {
+                if (rowIds.add(row.job.getId())) {
+                    rows.add(row);
+                }
+            }
+            warnings.addAll(result.warnings);
+            seen.addAll(result.seen);
+            truncated |= result.truncated;
+            failed |= result.failed;
+            attempts += result.attempts;
+            successes += result.successes;
+        }
+    }
+
     /** Adds the rows from one query result that belong to this window, ignoring repeats. */
     private void collect(Collection<Job> jobs, JobQuery query, String scope, Set<String> seen,
                          List<Observed> rows, JobDtos.Capabilities capabilities) {
+        Set<String> rowIds = new HashSet<>();
         for (Job job : jobs) {
             if (job == null || job.getId() == null || !seen.add(job.getId())) {
                 continue;
@@ -1254,7 +1417,7 @@ public class JobQueryServiceImpl implements JobQueryService {
             String state = JobMapper.state(job);
             Instant created = job.getCreated() == null ? null : job.getCreated().toInstant();
             if (accept(job, query, scope, capabilities) && inTime(created, query)
-                    && matchesSearch(job, query.search())) {
+                    && matchesSearch(job, query.search()) && rowIds.add(job.getId())) {
                 rows.add(new Observed(job, state, created));
             }
         }
@@ -1289,9 +1452,34 @@ public class JobQueryServiceImpl implements JobQueryService {
         Map<String, Integer> counts = facetCounts(query, scope, scanTopics, scanAllTopics,
                 perQuery, capabilities);
         if (cacheEnabled) {
-            facetCache.put(key, new FacetCached(now, counts));
+            putBounded(facetCache, key, new FacetCached(now, counts), FacetCached::at);
         }
         return counts;
+    }
+
+                                       /** Size- and age-bounded insertion without a global LRU lock. */
+    private static <T> void putBounded(Map<String, T> map, String key, T value,
+                                       java.util.function.ToLongFunction<T> at) {
+        if (map.size() >= CACHE_MAX) {
+            long now = System.currentTimeMillis();
+            map.entrySet().removeIf(entry -> now - at.applyAsLong(entry.getValue()) > CACHE_MAX_AGE_MS);
+        }
+        while (map.size() >= CACHE_MAX) {
+            String oldestKey = null;
+            long oldestAt = Long.MAX_VALUE;
+            for (Map.Entry<String, T> entry : map.entrySet()) {
+                long entryAt = at.applyAsLong(entry.getValue());
+                if (entryAt < oldestAt) {
+                    oldestAt = entryAt;
+                    oldestKey = entry.getKey();
+                }
+            }
+            if (oldestKey == null) {
+                break;
+            }
+            map.remove(oldestKey);
+        }
+        map.put(key, value);
     }
 
     private String facetCacheKey(JobQuery query, JobDtos.Capabilities capabilities, int perQuery) {

@@ -83,6 +83,9 @@ class PhaseLogTest {
         assertTrue(PhaseLog.parse("Phase 0: before the start").isEmpty());
         // Ten digits is not a phase number: the parser is bounded so a long line cannot backtrack.
         assertTrue(PhaseLog.parse("Phase 1234567890: too long").isEmpty());
+        assertTrue(PhaseLog.parse("Phase 1st attempt").isEmpty(),
+                "a number followed directly by letters is not a separator");
+        assertTrue(PhaseLog.parse("Phase 12abc").isEmpty());
         assertFalse(PhaseLog.isPhaseLine("Started phase 2"));
     }
 

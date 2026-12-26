@@ -46,7 +46,7 @@ public record AuditQuery(LocalDate from, LocalDate to, String action, String act
                         .contains(actor.toLowerCase(java.util.Locale.ROOT)))
                 && (jobId == null || jobId.equals(entry.jobId()))
                 && (outcome == null || outcome.equalsIgnoreCase(entry.outcome()))
-                // P6-18: the Request column is correlatable server-side, not only by eye.
+                // The Request column is correlatable server-side, not only by eye.
                 && (requestId == null || requestId.equals(metadataValue(entry, "requestId")));
     }
 

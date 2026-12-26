@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * F2.3: the cursor is opaque, keyset-based and bound to the query that minted it.
+ * The cursor is opaque, keyset-based and bound to the query that minted it.
  */
 class CursorCodecTest {
 
@@ -44,7 +44,7 @@ class CursorCodecTest {
     void theTokenIsOpaqueBase64NotAnOffset() {
         String token = CursorCodec.encode(query("custom", Set.of(), "created", "desc"), "1", "j");
         assertFalse(token.matches("^\\d+$"));
-        assertEquals(2, CursorCodec.peek(token).get("v"));
+        assertEquals(3, CursorCodec.peek(token).get("v"));
     }
 
     @Test
@@ -137,7 +137,7 @@ class CursorCodecTest {
         assertEquals(400, missingBody.status());
 
         ApiException missingFields = assertThrows(ApiException.class,
-                () -> CursorCodec.decode(token("{\"v\":2,\"s\":\" \",\"o\":\"desc\"}")));
+                () -> CursorCodec.decode(token("{\"v\":3,\"s\":\" \",\"o\":\"desc\"}")));
         assertEquals(400, missingFields.status());
         assertTrue(missingFields.getMessage().contains("incomplete"));
 
@@ -149,12 +149,12 @@ class CursorCodecTest {
     @Test
     void anOldOrMissingTimestampExpiresTheCursor() {
         CursorCodec.Decoded old = CursorCodec.decode(token(
-                "{\"v\":2,\"s\":\"created\",\"o\":\"desc\",\"id\":\"j\",\"t\":1}"));
+                "{\"v\":3,\"s\":\"created\",\"o\":\"desc\",\"id\":\"j\",\"t\":1}"));
         assertTrue(old.expired());
         assertFalse(CursorCodec.sameQuery(old, query("custom", Set.of(), "created", "desc")));
 
         CursorCodec.Decoded noTimestamp = CursorCodec.decode(token(
-                "{\"v\":2,\"s\":\"created\",\"o\":\"desc\",\"id\":\"j\"}"));
+                "{\"v\":3,\"s\":\"created\",\"o\":\"desc\",\"id\":\"j\"}"));
         assertTrue(noTimestamp.expired());
         assertNull(CursorCodec.asOf(noTimestamp));
     }
@@ -186,5 +186,17 @@ class CursorCodecTest {
     @Test
     void aNullCursorIsNeverTheSameQuery() {
         assertFalse(CursorCodec.sameQuery(null, query("custom", Set.of(), "created", "desc")));
+    }
+
+    @Test
+    void filterSignaturesAre16HexCharsAndCannotBeInjectedByDelimiters() {
+        JobQuery first = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null,
+                "a|b", null, null, 50, null, "created", "desc", false, null, null);
+        JobQuery second = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null,
+                "a", null, null, 50, null, "created", "desc", false, "b", null);
+        String signature = CursorCodec.filterSignature(first);
+        assertTrue(signature.matches("^[0-9a-f]{16}$"), signature);
+        assertNotEquals(signature, CursorCodec.filterSignature(second),
+                "canonical JSON must keep delimiter-bearing values distinct");
     }
 }

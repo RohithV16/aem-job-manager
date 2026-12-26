@@ -44,7 +44,7 @@ describe('job table semantics', () => {
         density="comfortable"
       />,
     );
-    // H2: the old value was 42, one short of the last row's aria-rowindex (3 data rows => 4).
+    // The old value was 42, one short of the last row's aria-rowindex (3 data rows => 4).
     expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '43');
   });
 

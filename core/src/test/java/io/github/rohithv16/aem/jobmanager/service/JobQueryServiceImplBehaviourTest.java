@@ -120,6 +120,11 @@ class JobQueryServiceImplBehaviourTest {
                 () -> service.detail("  ", admin)).code());
         assertEquals("NOT_FOUND", assertThrows(ApiException.class,
                 () -> service.detail("job-1", admin)).code());
+        for (String hostile : List.of("'", "1' or '1'='1", "a] b", "job\n1", "job;1")) {
+            assertEquals("NOT_FOUND", assertThrows(ApiException.class,
+                    () -> service.detail(hostile, admin)).code(), hostile);
+        }
+        verify(jobManager, times(0)).getJobById("'");
 
         Job hidden = job("job-2", TOPIC, Job.JobState.ERROR, null);
         when(catalog.isHidden(TOPIC)).thenReturn(true);
@@ -371,20 +376,28 @@ class JobQueryServiceImplBehaviourTest {
     // --- filters --------------------------------------------------------------------------------
 
     @Test
-    void theStateBucketAndTheRawStateBothNarrowTheSameWindow() {
+    void theStateBucketAndTheRawStateFormAUnion() {
+        Job error = job("job-0", TOPIC, Job.JobState.ERROR, null);
         Job stopped = job("job-1", TOPIC, Job.JobState.STOPPED, null);
         Job givenUp = job("job-2", TOPIC, Job.JobState.GIVEN_UP, null);
-        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(stopped, givenUp));
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(error, stopped, givenUp));
 
         JobQuery onlyFailed = new JobQuery("all", Set.of(), Set.of("FAILED"), Set.of(), null,
                 "", null, null, 10, null, "created", "desc", false, null, null);
         JobDtos.ListResponse failed = service.list(onlyFailed, admin());
-        assertEquals(1, failed.jobs().size());
-        assertEquals("job-2", failed.jobs().get(0).id());
+        assertEquals(2, failed.jobs().size());
+        assertTrue(failed.jobs().stream().anyMatch(row -> "job-0".equals(row.id())));
+        assertTrue(failed.jobs().stream().anyMatch(row -> "job-2".equals(row.id())));
 
-        JobQuery onlyGivenUp = new JobQuery("all", Set.of(), Set.of("FAILED"), Set.of("GIVEN_UP"), null, "", null, null, 10, null, "created", "desc", false, null, null);
-        assertEquals(1, service.list(onlyGivenUp, admin()).jobs().size(),
-                "a raw state narrows the bucket to one Sling state");
+        JobQuery withRawState = new JobQuery("all", Set.of(), Set.of("FAILED"), Set.of("GIVEN_UP"),
+                null, "", null, null, 10, null, "created", "desc", false, null, null);
+        assertEquals(failed.jobs().size(), service.list(withRawState, admin()).jobs().size(),
+                "adding a raw state to FAILED must never narrow the result");
+
+        JobQuery rawOnly = new JobQuery("all", Set.of(), Set.of(), Set.of("GIVEN_UP"), null, "",
+                null, null, 10, null, "created", "desc", false, null, null);
+        assertEquals(1, service.list(rawOnly, admin()).jobs().size(),
+                "a raw state on its own still selects just that Sling state");
     }
 
     @Test
@@ -1191,5 +1204,82 @@ class JobQueryServiceImplBehaviourTest {
         assertFalse(page3.pagination().hasMore());
         assertNull(page3.pagination().nextCursorToken());
         assertNotEquals(secondSample, page3.jobs().get(0).id());
+    }
+
+    @Test
+    void groupedKeysetCursorDoesNotShiftWhenANewHighCountIssueAppears() {
+        Job issueA1 = job("a-1", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-01T00:00:00Z"));
+        Job issueB1 = job("b-1", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-01T00:00:00Z"));
+        Job issueB2 = job("b-2", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-01T00:00:00Z"));
+        Job issueC1 = job("c-1", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-01T00:00:00Z"));
+        when(issueA1.getResultMessage()).thenReturn("issue A");
+        when(issueB1.getResultMessage()).thenReturn("issue B");
+        when(issueB2.getResultMessage()).thenReturn("issue B");
+        when(issueC1.getResultMessage()).thenReturn("issue C");
+        when(jobManager.findJobs(any(), any(), anyLong(), any()))
+                .thenReturn(List.of(issueA1, issueB1, issueB2, issueC1));
+
+        JobQuery firstPage = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "",
+                null, null, 1, null, "created", "desc", false, "fingerprint", null);
+        JobDtos.ListResponse page1 = service.list(firstPage, admin());
+        String token = page1.pagination().nextCursorToken();
+        assertNotNull(token);
+        String secondFingerprint = page1.issues().get(1).fingerprint();
+
+        // A new high-count issue arrives between page requests; offset pagination would repeat A.
+        Job issueNew1 = job("n-1", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-02T00:00:00Z"));
+        Job issueNew2 = job("n-2", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-02T00:00:00Z"));
+        when(issueNew1.getResultMessage()).thenReturn("new issue");
+        when(issueNew2.getResultMessage()).thenReturn("new issue");
+        when(jobManager.findJobs(any(), any(), anyLong(), any()))
+                .thenReturn(List.of(issueA1, issueB1, issueB2, issueC1, issueNew1, issueNew2));
+
+        JobDtos.ListResponse page2 = service.list(
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 1,
+                        token, "created", "desc", false, "fingerprint", null), admin());
+        assertFalse(page2.pagination().cursorExpired());
+        assertEquals(page1.issues().get(1).sampleJobId(), page2.jobs().get(0).id(),
+                "the keyset resumes at the issue that followed the previous page rather than "
+                        + "shifting with the new high-count issue (" + secondFingerprint + ")");
+}
+
+    @Test
+    void anOldOffsetGroupedCursorStillWorksAndNewTokensAreKeysets() {
+        Job first = job("job-1", TOPIC, Job.JobState.ERROR, null);
+        Job second = job("job-2", TOPIC, Job.JobState.ERROR, null);
+        when(second.getResultMessage()).thenReturn("another failure");
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(first, second));
+        JobQuery base = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "",
+                null, null, 1, null, "created", "desc", false, "fingerprint", null);
+        String oldToken = CursorCodec.encode(base, "1", "issue-1");
+
+        JobDtos.ListResponse legacy = service.list(
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 1,
+                        oldToken, "created", "desc", false, "fingerprint", null), admin());
+        assertFalse(legacy.pagination().cursorExpired());
+        assertEquals(1, legacy.jobs().size(),
+                "the legacy offset token still selects one page of sample jobs");
+        String newToken = service.list(base, admin()).pagination().nextCursorToken();
+        assertTrue(CursorCodec.decode(newToken).key().contains("|"),
+                "new grouped cursors carry (count, lastSeen, fingerprint)");
+    }
+
+    @Test
+    void wideScansAreCappedInPairsAndProbeSizeWithATruncationWarning() {
+        List<String> topics = new ArrayList<>();
+        for (int index = 0; index < 60; index++) {
+            topics.add("com/acme/topic-" + index);
+        }
+        when(catalog.resolveTopics(any(), any())).thenReturn(topics);
+        when(settings.maxQueryLimit()).thenReturn(5000);
+
+        JobDtos.ListResponse response = service.list(query("custom"), admin());
+
+        assertEquals(32, countFindJobs(), "at most 32 (topic, type) scan pairs");
+        assertTrue(response.pagination().truncated());
+        assertTrue(response.warnings().stream().anyMatch(line -> line.contains("scan limit")),
+                response.warnings().toString());
+        verify(jobManager, org.mockito.Mockito.times(32))
+                .findJobs(any(), any(), eq(2001L), any());
     }
 }

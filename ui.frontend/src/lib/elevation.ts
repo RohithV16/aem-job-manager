@@ -1,3 +1,4 @@
+
 /**
  * The ticket rule the console shows before the server refuses one.
  *

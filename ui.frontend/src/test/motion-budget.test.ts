@@ -18,7 +18,7 @@ function toMs(value: string, unit: string): number {
   return unit === 's' ? Number(value) * 1000 : Number(value);
 }
 
-describe('motion budget (F4.8)', () => {
+describe('motion budget', () => {
   it('declares every transition token at or below the ceiling', () => {
     const declarations = [...css.matchAll(/--ajm-t-([a-z-]+):\s*(\d+(?:\.\d+)?)(ms|s)\b/g)];
     expect(declarations.length).toBeGreaterThan(0);
@@ -88,7 +88,7 @@ describe('motion budget (F4.8)', () => {
   });
 });
 
-describe('canAnimate (F4.2/F4.8)', () => {
+describe('canAnimate', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     document.body.innerHTML = '';

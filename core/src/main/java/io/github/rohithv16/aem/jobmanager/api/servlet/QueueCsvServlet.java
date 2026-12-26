@@ -23,7 +23,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * F6.4: {@code GET …/api/queue.csv} — the same board as CSV, for a shift handover or a spreadsheet.
+ * {@code GET …/api/queue.csv} — the same board as CSV, for a shift handover or a spreadsheet.
  *
  * <p>Bound to the queue resource type with the {@code csv} extension; the JSON read stays on
  * {@link io.github.rohithv16.aem.jobmanager.api.model.QueueModel}.</p>
@@ -157,7 +157,7 @@ public class QueueCsvServlet extends ApiServlet {
     }
 
     static String csv(String value) {
-        // P6-16: a queue name starting with = + - @, a tab or a carriage return (or hiding one
+        // A queue name starting with = + - @, a tab or a carriage return (or hiding one
         // behind leading whitespace or a leading newline) is a spreadsheet formula when the
         // handover CSV is opened in Excel. The shared cell writer prefixes a quote; keep this
         // method so the existing tests and call sites stay pointed at one name.

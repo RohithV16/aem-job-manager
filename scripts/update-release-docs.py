@@ -77,15 +77,17 @@ def update_release_docs(
     changelog = base / "CHANGELOG.md"
     text = changelog.read_text()
     heading = f"## {version} — {today}"
-    if not re.search(r"^## Unreleased\s*$", text, flags=re.MULTILINE):
-        raise SystemExit("CHANGELOG.md has no ## Unreleased heading to cut")
-    text = re.sub(
-        r"^## Unreleased\s*$",
-        f"## Unreleased\n\n_No unreleased changes yet._\n\n{heading}",
+    unreleased = re.search(
+        r"(^## Unreleased\s*$)(.*?)(?=^## |\Z)",
         text,
-        count=1,
-        flags=re.MULTILINE,
-    )
+        flags=re.MULTILINE | re.DOTALL,
+)
+    if unreleased is None:
+        raise SystemExit("CHANGELOG.md has no ## Unreleased heading to cut")
+    body = unreleased.group(2).strip()
+    if not body:
+        body = "_No unreleased changes yet._"
+    text = text[:unreleased.start()] + f"## Unreleased\n\n_No unreleased changes yet._\n\n{heading}\n\n{body}\n\n" + text[unreleased.end():]
     write_or_skip(changelog, text, dry_run)
 
     for name in RELEASE_POINTER_FILES:

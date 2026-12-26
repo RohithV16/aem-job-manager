@@ -72,7 +72,9 @@ public class AuditRetentionJobExecutor implements JobExecutor {
                                 : failures + " retention sweep(s) reported a failure; see the audit "
                                         + "trail and the AEM error log.");
             }
-            return context.result().succeeded();
+            // a PARTIAL sweep must fail the job so Sling's queue retries can act on a
+        // transient store failure instead of waiting for the next nightly cron.
+            return failures > 0 ? context.result().failed() : context.result().succeeded();
         } catch (RuntimeException exception) {
             LOG.warn("Audit retention job failed", exception);
             if (retentionStatus != null) {

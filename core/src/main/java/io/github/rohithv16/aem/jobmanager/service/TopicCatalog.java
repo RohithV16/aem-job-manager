@@ -44,7 +44,7 @@ public interface TopicCatalog {
     List<String> resolveTopics(String scope, Set<String> requested);
 
     /**
-     * F2.2: every topic a registered {@code JobConsumer} / {@code JobExecutor} claims to handle,
+     * Every topic a registered {@code JobConsumer} / {@code JobExecutor} claims to handle,
      * with no topic-prefix filter. The console catalog deliberately narrows discovery to configured
      * application prefixes; this set must not, or "no handler for this topic" would be reported for
      * a platform topic that does have one.

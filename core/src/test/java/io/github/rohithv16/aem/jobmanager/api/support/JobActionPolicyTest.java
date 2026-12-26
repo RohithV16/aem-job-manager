@@ -17,7 +17,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F1.2: every reason code is produced by one matrix, and the read-only refusal is never reported as
+ * Every reason code is produced by one matrix, and the read-only refusal is never reported as
  * a role problem.
  */
 class JobActionPolicyTest {
@@ -235,7 +235,7 @@ class JobActionPolicyTest {
         assertTrue(JobActionPolicy.message(decision).contains("active or queued"));
     }
 
-    // --- topic scope (Phase 7) -------------------------------------------------------------------
+    // --- topic scope -------------------------------------------------------------------
 
     private static JobDtos.Capabilities scoped(String role, List<String> topicPrefixes) {
         return new JobDtos.Capabilities(role, true, true, true, true, true, true, false, true,

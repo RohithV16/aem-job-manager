@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# F8.7: list the quarantined tests for the build summary. Owner and expiry live in the javadoc
+# List the quarantined tests for the build summary. Owner and expiry live in the javadoc
 # above each @Tag("quarantine"). Exit code stays 0: listing is not a gate.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

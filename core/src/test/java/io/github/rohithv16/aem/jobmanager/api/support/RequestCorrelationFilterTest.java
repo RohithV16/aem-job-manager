@@ -30,7 +30,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * F6.2: the request filter owns the correlation lifecycle for the console API tree - header,
+ * The request filter owns the correlation lifecycle for the console API tree - header,
  * request attribute, MDC and the one access-log line - and leaves unrelated requests alone.
  */
 @ExtendWith(AemContextExtension.class)
@@ -57,8 +57,13 @@ class RequestCorrelationFilterTest {
             ((SlingHttpServletResponse) res).setStatus(200);
         });
 
-        assertEquals("trace-filter-1", response.getHeader("X-AJM-Request-Id"));
-        assertEquals("trace-filter-1", during.get(), "the request id is in the MDC while the chain runs");
+        String serverId = response.getHeader("X-AJM-Request-Id");
+        assertTrue(serverId != null && serverId.matches(
+                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+                "the response header carries the server-generated UUID, never the client trace");
+        assertEquals(serverId, during.get(), "the server id is in the MDC while the chain runs");
+        assertEquals("trace-filter-1", request.getAttribute(RequestCorrelation.CLIENT_ATTRIBUTE),
+                "the valid client trace is preserved separately");
         assertNull(MDC.get("ajmRequestId"), "the MDC must not leak after the request");
         assertNull(MDC.get("ajmOperation"));
     }
@@ -72,7 +77,8 @@ class RequestCorrelationFilterTest {
             throw new ServletException("chain failed");
         }));
 
-        assertEquals("trace-failure-1", response.getHeader("X-AJM-Request-Id"));
+        assertTrue(response.getHeader("X-AJM-Request-Id").matches(
+                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"));
         assertNull(MDC.get("ajmRequestId"));
         assertNull(MDC.get("ajmOperation"));
     }
@@ -111,8 +117,11 @@ class RequestCorrelationFilterTest {
 
         filter.doFilter(request, response, (req, res) -> during.set(MDC.get("ajmRequestId")));
 
-        assertEquals("custom-mount-trace", response.getHeader("X-AJM-Request-Id"));
-        assertEquals("custom-mount-trace", during.get());
+        String serverId = response.getHeader("X-AJM-Request-Id");
+        assertTrue(serverId.matches(
+                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"));
+        assertEquals(serverId, during.get());
+        assertEquals("custom-mount-trace", request.getAttribute(RequestCorrelation.CLIENT_ATTRIBUTE));
         assertNull(MDC.get("ajmRequestId"));
     }
 

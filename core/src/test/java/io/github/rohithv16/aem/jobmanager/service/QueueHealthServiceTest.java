@@ -30,7 +30,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F6.4: the wait SLO measures created-to-start, an empty queue is NO_DATA, a queue that stops
+ * The wait SLO measures created-to-start, an empty queue is NO_DATA, a queue that stops
  * completing is stalled, and the drain ETA is absent rather than invented when no rate is known.
  */
 class QueueHealthServiceTest {
@@ -161,7 +161,7 @@ class QueueHealthServiceTest {
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(3L, row.depth());
         assertEquals(600_000L, row.oldestWaitMs());
-        assertNull(row.waitP95Ms(), "P6-09: one observation is not a p95");
+        assertNull(row.waitP95Ms(), "one observation is not a p95");
         assertEquals(600_000L, row.waitP50Ms());
         assertEquals("BREACH", row.slo().state());
         assertEquals(1L, row.slo().breaches());
@@ -186,7 +186,7 @@ class QueueHealthServiceTest {
         assertNotNull(row.stallDetail());
         assertEquals(0.0d, row.completionPerMin(), 0.0001d);
         assertNull(row.slo().burnRate5m(),
-                "P6-08: one sampled job is not a share; it is reported as null, not 100%");
+                "one sampled job is not a share; it is reported as null, not 100%");
     }
 
     @Test

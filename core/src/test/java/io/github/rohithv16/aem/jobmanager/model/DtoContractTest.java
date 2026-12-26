@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * F8.3: the DTO ↔ TypeScript contract.
+ * The DTO ↔ TypeScript contract.
  *
  * <p>{@code contract/dto-contract.json} (on this module's test classpath) is the one checked-in
  * fixture both sides read. This test reflects the Java records and fails when a component is

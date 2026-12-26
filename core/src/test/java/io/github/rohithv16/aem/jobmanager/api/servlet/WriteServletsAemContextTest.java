@@ -277,13 +277,18 @@ class WriteServletsAemContextTest {
                 "{\"id\":\"abcdef012345/instance_1\",\"reason\":\"fixed upstream\"}",
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-123"));
 
-        assertEquals("trace-123", response.getHeader("X-AJM-Request-Id"));
+        String serverId = response.getHeader("X-AJM-Request-Id");
+        assertTrue(serverId != null && serverId.matches(
+                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+                "the response header carries the server-generated id");
         org.mockito.ArgumentCaptor<io.github.rohithv16.aem.jobmanager.audit.AuditEvent> events =
                 org.mockito.ArgumentCaptor.forClass(
                         io.github.rohithv16.aem.jobmanager.audit.AuditEvent.class);
         verify(console, org.mockito.Mockito.atLeastOnce()).audit(events.capture());
-        assertEquals("trace-123", events.getAllValues()
+        assertEquals(serverId, events.getAllValues()
                 .get(events.getAllValues().size() - 1).metadata().get("requestId"));
+        assertEquals("trace-123", events.getAllValues()
+                .get(events.getAllValues().size() - 1).metadata().get("clientRequestId"));
     }
 
     @Test
@@ -841,6 +846,31 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void elevationAuditStampsRequestedMinutesOnIntentAndEffectiveMinutesOnOk() throws Exception {
+        Instant granted = Instant.parse("2026-06-01T10:00:00Z");
+        when(elevation.grant(any(), any(), any(), any(Integer.class).intValue()))
+                .thenReturn(new ElevationService.State("17", "admin", "incident", "INC-1",
+                        granted, granted.plusSeconds(120 * 60L)));
+
+        var response = invoke(inject(new ElevationServlet()), "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\",\"ticket\":\"INC-1\",\"minutes\":9999}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(200, response.getStatus());
+        org.mockito.ArgumentCaptor<io.github.rohithv16.aem.jobmanager.audit.AuditEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(
+                        io.github.rohithv16.aem.jobmanager.audit.AuditEvent.class);
+        verify(console, org.mockito.Mockito.atLeastOnce()).audit(captor.capture());
+        List<io.github.rohithv16.aem.jobmanager.audit.AuditEvent> events = captor.getAllValues();
+        io.github.rohithv16.aem.jobmanager.audit.AuditEvent intent = events.stream()
+                .filter(event -> "INTENT".equals(event.outcome())).findFirst().orElseThrow();
+        io.github.rohithv16.aem.jobmanager.audit.AuditEvent ok = events.stream()
+                .filter(event -> "OK".equals(event.outcome())).findFirst().orElseThrow();
+        assertEquals("9999", intent.metadata().get("requestedMinutes"));
+        assertEquals("120", ok.metadata().get("minutes"));
+    }
+
+    @Test
     void writeOperationsNotifyTheRelayWithTheirCorrelationId() throws Exception {
         var grant = invoke(inject(new ElevationServlet()), "POST", Map.of(), "application/json",
                 "{\"reason\":\"incident\",\"ticket\":\"INC-1\",\"minutes\":30}",
@@ -853,7 +883,8 @@ class WriteServletsAemContextTest {
                         && "incident".equals(parameters.reason())
                         && parameters.summary().contains("Write mode enabled")
                         && parameters.items() != null
-                        && "trace-grant".equals(parameters.requestId())));
+        // the server-generated correlation id is authoritative.
+                        && grant.getHeader("X-AJM-Request-Id").equals(parameters.requestId())));
 
         var revoke = invoke(inject(new ElevationServlet()), "DELETE", Map.of(), null, null,
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-revoke"));
@@ -865,7 +896,7 @@ class WriteServletsAemContextTest {
                         && parameters.reason() == null
                         && parameters.summary().contains("disabled early")
                         && parameters.items() != null
-                        && "trace-revoke".equals(parameters.requestId())));
+                        && revoke.getHeader("X-AJM-Request-Id").equals(parameters.requestId())));
 
     }
 
@@ -882,7 +913,7 @@ class WriteServletsAemContextTest {
                         && "fixed upstream".equals(parameters.reason())
                         && parameters.summary().contains("new job")
                         && parameters.items() != null
-                        && "trace-redrive".equals(parameters.requestId())));
+                        && redrive.getHeader("X-AJM-Request-Id").equals(parameters.requestId())));
 
         when(quarantine.readForRedaction(anyString())).thenReturn(quarantineRecord(), redactedRecord());
         var redact = invoke(inject(new QuarantineServlet()), "POST", Map.of(), "application/json",
@@ -896,7 +927,7 @@ class WriteServletsAemContextTest {
                         && "PII".equals(parameters.reason())
                         && parameters.summary().contains("Cleared")
                         && parameters.items() != null
-                        && "trace-redact".equals(parameters.requestId())));
+                        && redact.getHeader("X-AJM-Request-Id").equals(parameters.requestId())));
     }
 
     // --- harness -------------------------------------------------------------------------------

@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { ActionReason, Capabilities, Job, JobActionName } from '../api/types';
 
 /**
- * The client half of the action-policy matrix (F1.2).
+ * The client half of the action-policy matrix.
  *
  * The server sends `allowedActions` and `blockedReasons` per job; this module only renders them.
  * It never re-derives a rule, because a second copy of the rules is exactly what used to let the

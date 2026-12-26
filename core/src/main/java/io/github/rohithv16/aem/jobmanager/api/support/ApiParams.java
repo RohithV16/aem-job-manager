@@ -47,8 +47,9 @@ public final class ApiParams {
 
     /**
      * Raw-state filters that the normalised model cannot express. A caller may ask for
-     * {@code state=GIVEN_UP} or {@code state=DROPPED}; these narrow the FAILED bucket to one
-     * Sling state without changing what {@code state=FAILED} means.
+     * {@code state=GIVEN_UP} or {@code state=DROPPED} on their own; combined with a bucket such as
+     * {@code state=FAILED&state=GIVEN_UP} they form a union, so adding a raw state never narrows a
+     * bucket query.
      */
     public static Set<String> rawStates(SlingHttpServletRequest request) {
         Set<String> raw = new LinkedHashSet<>();
@@ -76,7 +77,7 @@ public final class ApiParams {
     }
 
     /**
-     * L5: an unrecognised {@code state} used to normalise to nothing, so the request became
+     * An unrecognised {@code state} used to normalise to nothing, so the request became
      * unfiltered while the URL claimed a filter - the API answered a different question. Refuse it
      * and say what is accepted.
      */

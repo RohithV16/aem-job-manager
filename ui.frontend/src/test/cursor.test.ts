@@ -119,7 +119,7 @@ describe('load more labelling', () => {
   });
 });
 
-describe('H1 — one request per cursor', () => {
+describe('one request per cursor', () => {
   it('lets exactly one same-tick caller through and frees the gate on release', () => {
     const guard = createNextPageGuard();
     expect(guard.fire(true)).toBe(true);
@@ -141,7 +141,7 @@ describe('H1 — one request per cursor', () => {
   });
 });
 
-describe('H3 — a poll refreshes every held page', () => {
+describe('a poll refreshes every held page', () => {
   it('re-walks page 0 then each held cursor, in order, and reflects a page-2 state change', async () => {
     const seen: (string | undefined)[] = [];
     const result = await refetchLoadedPages([undefined, 'tok-2'], async (cursor, index) => {
@@ -184,7 +184,7 @@ describe('H3 — a poll refreshes every held page', () => {
   });
 });
 
-describe('H2 — aria-rowcount arithmetic', () => {
+describe('aria-rowcount arithmetic', () => {
   it('counts the header and never falls below the rendered rows', () => {
     expect(ariaRowCount(42, 3)).toBe(43);
     expect(ariaRowCount(1, 3)).toBe(4);

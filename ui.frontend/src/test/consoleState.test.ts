@@ -6,7 +6,7 @@ import { FILTERS_KEY, STORAGE_VERSION, removeStored } from '../lib/storage';
 /**
  * Console state: the address bar first, `localStorage` second.
  *
- * G6.1 moved the filters into the URL so a view is a link an operator can paste during an incident.
+ * Moved the filters into the URL so a view is a link an operator can paste during an incident.
  * These are the guarantees that move has to hold: a first visit is pristine, a returning visit lands
  * where it left off, a link (old or new) keeps its filters in the address bar instead of having them
  * moved into this browser, and broken or absent storage never stops the console from loading.

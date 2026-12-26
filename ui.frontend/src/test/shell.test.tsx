@@ -56,7 +56,7 @@ function listResponse(over: Partial<ListResponse> = {}): ListResponse {
   return {
     jobs,
     summary,
-    // The status strip is fed the pre-filter facet counts; without them it is hidden (F2/F4).
+    // The status strip is fed the pre-filter facet counts; without them it is hidden.
     stateCounts: summary,
     topicGroups: {},
     topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import' }],
@@ -258,7 +258,7 @@ describe('the mounted console', () => {
     expect(await screen.findByRole('grid', { name: 'Jobs' })).toBeInTheDocument();
     const views = screen.getByRole('navigation', { name: 'Views' });
     expect(within(views).getByRole('button', { name: /Jobs/ })).toHaveAttribute('aria-current', 'page');
-    // #13: Trigger job is pinned under Jobs; the Scheduling segment is gone.
+    // Trigger job is pinned under Jobs; the Scheduling segment is gone.
     expect(within(views).getByRole('button', { name: 'Trigger job' })).toBeInTheDocument();
     expect(within(views).queryByRole('button', { name: /Scheduled/ })).toBeNull();
 
@@ -279,7 +279,7 @@ describe('the mounted console', () => {
     expect(document.querySelector('.ajm-crumbs')).toHaveTextContent('Tools');
   });
 
-  it('names the current page in the breadcrumb on every tab (F20)', async () => {
+  it('names the current page in the breadcrumb on every tab', async () => {
     renderShell();
     await screen.findByRole('grid', { name: 'Jobs' });
 
@@ -316,7 +316,7 @@ describe('the mounted console', () => {
     expect(within(crumbs).getByText('Trigger job')).toHaveAttribute('aria-current', 'page');
   });
 
-  it('offers team views from a Views dropdown beside Preferences on every tab (#1)', async () => {
+ it('offers team views from a Views dropdown beside Preferences on every tab', async () => {
     renderShell();
     await screen.findByRole('grid', { name: 'Jobs' });
 
@@ -360,7 +360,7 @@ describe('the mounted console', () => {
     expect(screen.queryByRole('region', { name: 'Triage' })).toBeNull();
     expect(screen.queryByText(/24-hour trends/)).toBeNull();
     // The strip is the server's own facet counts, not the rows on screen: two rows read FAILED and
-    // the window's facet says 1. (The Total cell is gone — the list heading owns the count, F22.)
+    // The window's facet says 1. (The Total cell is gone — the list heading owns the count,.)
     expect(screen.getByTitle('Failed: 1 in this window')).toBeInTheDocument();
   });
 
@@ -551,7 +551,7 @@ describe('the address bar owns the view', () => {
     expect(notice).toBeInTheDocument();
     expect(screen.getByText('No application topics are registered on this instance.')).toBeInTheDocument();
 
-    // F5: the notice explains the scope, it does not replace the content slot. Without the empty
+    // The notice explains the scope, it does not replace the content slot. Without the empty
     // state the shipped instance showed 540 px of blank scrollport with no way back.
     const emptySlot = document.querySelector('.ajm-table__empty') as HTMLElement;
     expect(within(emptySlot).getByRole('button', { name: /Reset filters/ })).toBeInTheDocument();
@@ -682,7 +682,7 @@ describe('the console’s own defaults', () => {
     expect(adminCurrent[0]).toHaveTextContent('Running now');
   });
 
-  it('names the applied view in the chrome, not only inside Admin settings (F26)', async () => {
+  it('names the applied view in the chrome, not only inside Admin settings', async () => {
     renderShell();
     await screen.findByRole('grid', { name: 'Jobs' });
     // Nothing applied: no chip, because a chip reading "View: every row" is noise.

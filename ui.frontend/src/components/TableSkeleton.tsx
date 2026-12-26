@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import { columnDef, gridFor, rowHeightVar, type ColumnId, type Density } from '../lib/columns';
 
 /**
- * Shape-matched skeleton rows (F4.6).
+ * Shape-matched skeleton rows.
  *
  * The point of a skeleton is to predict the layout that is about to arrive, so
  * this renders the *real* table chrome: same `role="grid"` semantics, same

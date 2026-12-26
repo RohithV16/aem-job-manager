@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Capabilities, Topic } from '../api/types';
 import { FiltersBar } from '../components/Filters';
 import { defaultFilters, filtersToQuery, type Filters } from '../lib/urlState';
@@ -235,6 +235,37 @@ describe('scope, search, window and sort', () => {
     expect(new URLSearchParams(state()).get('q')).toBeNull();
     // The control disappears once there is nothing to clear.
     expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
+  });
+
+  it('cancels a pending search debounce when an external filter/view is applied', () => {
+    vi.useFakeTimers();
+    try {
+      const onChange = vi.fn();
+      const { rerender } = render(
+        <FiltersBar
+          filters={defaultFilters}
+          onChange={onChange}
+          topics={topics}
+          capabilities={capabilities}
+        />,
+      );
+      fireEvent.change(screen.getByPlaceholderText(/Search id, topic/), { target: { value: 'invoice' } });
+      // A view with a different scope/state lands before the 300 ms debounce fires.
+      const view = { ...defaultFilters, scope: 'all' as const, states: ['FAILED' as const] };
+      rerender(
+        <FiltersBar
+          filters={view}
+          onChange={onChange}
+          topics={topics}
+          capabilities={capabilities}
+        />,
+      );
+      vi.advanceTimersByTime(400);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(screen.getByPlaceholderText(/Search id, topic/)).toHaveValue('');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reads the window and the sort as one value each', () => {

@@ -57,6 +57,7 @@ class AuditJobsAndSinkTest {
     @Test
     void anAcceptedRecordIsCountedAndReported() throws Exception {
         LoggerAuditSink sink = new LoggerAuditSink();
+        sink.infoEnabled(() -> true);
 
         assertTrue(sink.accept(SinkRecord.of(mock(AuditEvent.class), "author")));
 
@@ -86,14 +87,14 @@ class AuditJobsAndSinkTest {
         when(settings.auditRetentionDays()).thenReturn(90);
         when(settings.requestRetentionHours()).thenReturn(24);
         when(audit.append(any())).thenReturn(true);
-        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(2, 40L, 1));
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(2, 40L, 0));
         when(requests.purgeOlderThan(anyLong())).thenReturn(0);
         inject(task, "auditService", audit);
         inject(task, "requestStore", requests);
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).succeeded());
 
         verify(audit).purge(90);
         verify(requests).purgeOlderThan(24L * 3_600_000L);
@@ -119,7 +120,7 @@ class AuditJobsAndSinkTest {
         inject(task, "settings", settings);
         inject(task, "retentionStatus", status);
 
-        run(task);
+        assertTrue(run(task).succeeded());
 
         verify(status).recordStarted();
         verify(status).recordFinished(eq("OK"), anyString());
@@ -145,7 +146,7 @@ class AuditJobsAndSinkTest {
         inject(task, "settings", settings);
         inject(task, "retentionStatus", status);
 
-        run(task);
+        assertTrue(run(task).failed(), "a PARTIAL sweep must fail so queue retries can act");
 
         org.mockito.ArgumentCaptor<String> message =
                 org.mockito.ArgumentCaptor.forClass(String.class);
@@ -170,7 +171,7 @@ class AuditJobsAndSinkTest {
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).failed());
 
         verify(audit, never()).purge(anyInt());
         verify(requests).purgeOlderThan(24L * 3_600_000L);
@@ -198,7 +199,7 @@ class AuditJobsAndSinkTest {
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).failed(), "a partial purge fails the job so Sling retries can act");
 
         org.mockito.ArgumentCaptor<AuditEvent> captor =
                 org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
@@ -232,7 +233,7 @@ class AuditJobsAndSinkTest {
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).succeeded());
 
         org.mockito.ArgumentCaptor<AuditEvent> captor =
                 org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
@@ -263,7 +264,7 @@ class AuditJobsAndSinkTest {
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).failed());
 
         verify(audit).purge(30);
         verify(requests).purgeOlderThan(24L * 3_600_000L);
@@ -288,7 +289,7 @@ class AuditJobsAndSinkTest {
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).failed());
 
         org.mockito.ArgumentCaptor<AuditEvent> captor =
                 org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
@@ -317,7 +318,7 @@ class AuditJobsAndSinkTest {
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).failed());
 
         org.mockito.ArgumentCaptor<AuditEvent> captor =
                 org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
@@ -353,7 +354,7 @@ class AuditJobsAndSinkTest {
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).succeeded());
 
         org.mockito.ArgumentCaptor<AuditEvent> captor =
                 org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
@@ -388,7 +389,7 @@ class AuditJobsAndSinkTest {
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).failed());
 
         verify(audit).purge(90);
         verify(requests).purgeOlderThan(24L * 3_600_000L);
@@ -431,7 +432,7 @@ class AuditJobsAndSinkTest {
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).failed());
 
         verify(elevation).lapsed();
         verify(audit, times(5)).append(any());
@@ -458,7 +459,7 @@ class AuditJobsAndSinkTest {
         inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).succeeded());
 
         verify(elevation).lapsed();
     }
@@ -483,7 +484,7 @@ class AuditJobsAndSinkTest {
         inject(task, "quarantine", quarantine);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).succeeded());
 
         verify(quarantine).evict();
     }
@@ -510,7 +511,7 @@ class AuditJobsAndSinkTest {
         inject(task, "quarantine", quarantine);
         inject(task, "settings", settings);
 
-        run(task);
+        assertTrue(run(task).failed());
 
         verify(audit).purge(90);
         verify(requests).purgeOlderThan(24L * 3_600_000L);
@@ -522,8 +523,8 @@ class AuditJobsAndSinkTest {
         return new AuditRetentionJobExecutor();
     }
 
-    private static void run(AuditRetentionJobExecutor task) {
-        assertTrue(task.process(mock(Job.class), jobContext()).succeeded());
+    private static JobExecutionResult run(AuditRetentionJobExecutor task) {
+        return task.process(mock(Job.class), jobContext());
     }
 
     private static JobExecutionContext jobContext() {

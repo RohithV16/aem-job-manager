@@ -27,14 +27,24 @@ export function useMenuPlacement(ref: RefObject<HTMLDetailsElement | null>): voi
       if (!panel || !trigger) return;
 
       const margin = 8;
+      // AEM's fixed header occupies `--ajm-console-top`; menus must stay below it and above the
+        // bottom edge even when the panel is tall on a short viewport.
+      const consoleTop = Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--ajm-console-top'),
+      ) || 0;
       const triggerBox = trigger.getBoundingClientRect();
       const width = Math.min(panel.offsetWidth || 280, window.innerWidth - margin * 2);
       let left = triggerBox.right - width;
       left = Math.max(margin, Math.min(left, window.innerWidth - margin - width));
-      const top = Math.min(triggerBox.bottom + 6, window.innerHeight - margin - 24);
+      const availableHeight = Math.max(0, window.innerHeight - consoleTop - margin * 2);
+      const panelHeight = Math.min(panel.offsetHeight || 240, availableHeight);
+      const minTop = consoleTop + margin;
+      const maxTop = Math.max(minTop, window.innerHeight - margin - panelHeight);
+      const top = Math.max(minTop, Math.min(triggerBox.bottom + 6, maxTop));
 
       details.style.setProperty('--ajm-menu-left', `${Math.round(left)}px`);
       details.style.setProperty('--ajm-menu-top', `${Math.round(top)}px`);
+      details.style.setProperty('--ajm-menu-height', `${Math.round(panelHeight)}px`);
       details.dataset.placed = 'true';
     };
 

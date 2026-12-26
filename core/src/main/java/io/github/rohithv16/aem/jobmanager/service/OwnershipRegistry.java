@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * F5.6: who owns a topic.
+ * Who owns a topic.
  *
  * <p>Rules live under {@code /conf/aem-job-manager/ownership/<site>} with a
  * {@code topicPatterns} multi-value property. Resolution is deterministic: the longest literal
@@ -48,8 +48,8 @@ public interface OwnershipRegistry {
     List<String> conflicts();
 
     /**
-     * M6: patterns the matcher cannot evaluate. {@link TopicLabels#matches} supports an exact
-     * topic or a trailing {@code *}; {@code com/acme/*} is fine, {@code com/acme/*&#47;job} is not.
+     * Patterns the matcher cannot evaluate. {@link TopicLabels#matches} supports an exact
+     * topic or a trailing {@code *}; {@code com/acme/*} is fine, {@code com/acme/*&;job} is not.
      */
     List<String> unsupportedPatterns();
 
@@ -133,7 +133,7 @@ public interface OwnershipRegistry {
         }
         for (String pattern : left.patterns()) {
             for (String other : right.patterns()) {
-                // H1: a nested prefix (site/* + site/payroll/*) is the documented
+                // A nested prefix (site/* + site/payroll/*) is the documented
                 // hierarchy, not a conflict — the longest prefix wins deterministically.
                 // Only two claims of EQUAL specificity can be ambiguous.
                 if (patternsConflict(pattern, other)) {

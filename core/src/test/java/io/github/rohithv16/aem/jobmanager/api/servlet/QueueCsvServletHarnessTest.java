@@ -38,7 +38,7 @@ import org.skyscreamer.jsonassert.JSONAssert;
 import org.skyscreamer.jsonassert.JSONCompareMode;
 
 /**
- * F8.2: a servlet-level test that goes through the resource-type binding, not a direct method call.
+ * A servlet-level test that goes through the resource-type binding, not a direct method call.
  *
  * <p>The harvested facts: (1) {@link QueueCsvServlet} is resolvable from the OSGi registry by
  * {@code sling.servlet.resourceTypes}, not by a path; (2) a resource of a different type does not

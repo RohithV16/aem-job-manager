@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * F6.6: the NDJSON logger sink. One JSON line per audit record, on its own logger so a customer can
+ * The NDJSON logger sink. One JSON line per audit record, on its own logger so a customer can
  * route it to a log forwarder without touching the console's diagnostics.
  *
  * <p>A logger call cannot fail the caller in any way an exception would surface, which makes this
@@ -34,6 +34,13 @@ public class LoggerAuditSink implements AuditSink {
     private final AtomicLong sent = new AtomicLong();
     private final AtomicLong failed = new AtomicLong();
 
+    /** Test seam for an INFO-disabled logger; production always consults the SLF4J logger. */
+    private java.util.function.BooleanSupplier infoEnabled = () -> LOG.isInfoEnabled();
+
+    public void infoEnabled(java.util.function.BooleanSupplier infoEnabled) {
+        this.infoEnabled = infoEnabled == null ? () -> LOG.isInfoEnabled() : infoEnabled;
+    }
+
     @Override
     public String id() {
         return SINK_ID;
@@ -51,9 +58,13 @@ public class LoggerAuditSink implements AuditSink {
     @Override
     public boolean accept(SinkRecord sinkRecord) {
         try {
-            if (LOG.isInfoEnabled()) {
-                LOG.info(sinkRecord.json());
+            // INFO-disabled means no NDJSON line reaches the forwarder. Acknowledging it
+                // would let a sink-only deployment report success with zero durable evidence.
+            if (!infoEnabled.getAsBoolean()) {
+                failed.incrementAndGet();
+                return false;
             }
+                LOG.info(sinkRecord.json());
             sent.incrementAndGet();
             return true;
         } catch (RuntimeException exception) {

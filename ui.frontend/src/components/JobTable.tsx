@@ -27,7 +27,7 @@ const GHOST_CAP = 12;
 /** What a cell prints when the payload had nothing to say — a dash, never an empty box. */
 const DASH = '—';
 
-/* ── F8: what the progress column may say ─────────────────────────────────── */
+/* ── what the progress column may say ─────────────────────────────────── */
 
 interface ProgressNote {
   text: string;
@@ -45,7 +45,7 @@ function failedPhaseLabel(job: Job): string {
 }
 
 /**
- * F8: the progress column stops printing a percentage once the job stops moving.
+ * The progress column stops printing a percentage once the job stops moving.
  *
  * `100%` on every success, `25%` on every failure and `0%` on every stop is a column that has
  * stopped carrying information — and a quarter-full red bar on a *finished* row reads as work in
@@ -73,7 +73,7 @@ function progressNote(job: Job): ProgressNote | null {
   }
 }
 
-/* ── F17: the explanations a status cell can carry ────────────────────────── */
+/* ── the explanations a status cell can carry ────────────────────────── */
 
 const SUSPENDED_COPY = 'Not processing now: the queue is suspended';
 const NO_CONSUMER_COPY = 'Not processing now: no registered consumer handles this topic';
@@ -81,7 +81,7 @@ const NO_CONSUMER_COPY = 'Not processing now: no registered consumer handles thi
 /**
  * Every observation the status cell is making, one sentence per fact.
  *
- * F17: these facts used to live only in a `title`, which a keyboard user never reaches. The pill
+ * These facts used to live only in a `title`, which a keyboard user never reaches. The pill
  * and the chips point at this text with `aria-describedby`; the visible labels stay as short as
  * they were.
  */
@@ -327,7 +327,10 @@ function renderCreatedCell(context: Readonly<CellRenderContext>): ReactNode {
 function renderStatusCell(context: Readonly<CellRenderContext>): ReactNode {
   const { job, index, isActive } = context;
   const notes = statusExplanations(job);
-  const noteId = notes.length ? `ajm-status-notes-${job.id}` : undefined;
+    // ARIA IDREF tokens cannot contain whitespace; sanitize untrusted job ids.
+  const noteId = notes.length
+    ? `ajm-status-notes-${job.id.replace(/[^A-Za-z0-9_-]/g, '-')}`
+    : undefined;
   const noteTabIndex = isActive ? 0 : -1;
 
   // No aria-label: the visible pills already name the cell in order, so an override can disagree
@@ -563,6 +566,7 @@ interface Ghost {
 const JobRow = memo(function JobRow({
   job,
   rowIndex,
+  rowOffset,
   active,
   start,
   columns,
@@ -579,6 +583,7 @@ const JobRow = memo(function JobRow({
 }: Readonly<{
   job: Job;
   rowIndex: number;
+  rowOffset: number;
   active: boolean;
   start: number;
   columns: ColumnId[];
@@ -608,7 +613,7 @@ const JobRow = memo(function JobRow({
         changedState ? 'ajm-table__row--changed' : '',
       ].filter(Boolean).join(' ')}
       role="row"
-      aria-rowindex={rowIndex + 2}
+      aria-rowindex={rowOffset + rowIndex + 2}
       tabIndex={active ? 0 : -1}
       style={{ transform: `translateY(${start}px)` }}
       onClick={(event) => {
@@ -643,7 +648,7 @@ const JobRow = memo(function JobRow({
 });
 
 /**
- * The job table (F3.3, F3.4, F3.5, F3.8, F4.3, F4.4).
+ * The job table.
  *
  * - The grid template is a CSS custom property built from the visible columns, so a hidden
  *   column leaves no gap. A container query collapses the row to a card below 1020 px: the job
@@ -666,9 +671,7 @@ export const JobTable = memo(function JobTable({
   onOpen,
   onAction,
   available,
-  hasMore,
-  isLoadingMore,
-  onLoadMore,
+  rowOffset = 0,
   onMoveColumn,
   focusJobId,
   focusToken,
@@ -684,27 +687,25 @@ export const JobTable = memo(function JobTable({
   onAction: (job: Job, action: JobActionName) => void;
   /** The server's total for the current filters — what `aria-rowcount` reports. */
   available?: number;
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
-  onLoadMore?: () => void;
+  rowOffset?: number;
   /** Reorder a middle column by dropping its header on another column's header. */
   onMoveColumn?: (from: ColumnId, to: ColumnId) => void;
   /** A row to focus (the one that was open, on the way back from a job). */
   focusJobId?: string | null;
+
   /**
    * Bumped by the caller on every focus request, so reopening the *same* job twice still runs the
-   * repair (L2). Without it, `setRestoreJobId('A')` twice is a no-op and focus lands on `<body>`.
+   * Repair. Without it, `setRestoreJobId('A')` twice is a no-op and focus lands on `<body>`.
    */
   focusToken?: number;
   columns: ColumnId[];
   density: Density;
-  /** #4: the active server sort, mirrored onto sortable headers with `aria-sort`. */
+  /** the active server sort, mirrored onto sortable headers with `aria-sort`. */
   sort?: string;
   order?: string;
   onSort?: (sort: string, order: 'asc' | 'desc') => void;
 }>) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const sentinelRef = useRef<HTMLDivElement>(null);
   const [activeRow, setActiveRow] = useState(0);
   const rowHeight = ROW_HEIGHT[density];
   const virtualizer = useVirtualizer({
@@ -717,7 +718,7 @@ export const JobTable = memo(function JobTable({
   const grid = gridFor(columns);
   const active = jobs.length ? Math.min(activeRow, jobs.length - 1) : -1;
 
-  /* ── F4.3/F4.4: enter, exit and state-change marks ───────────────────────── */
+  /* ── enter, exit and state-change marks ───────────────────────── */
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [entering, setEntering] = useState<Set<string>>(new Set());
@@ -847,79 +848,6 @@ export const JobTable = memo(function JobTable({
     };
   }, [remeasure]);
 
-  /**
-   * H1 — the sentinel.
-   *
-   * One `IntersectionObserver` is created for the life of the container. The loader lives in a
-   * ref, so a poll that re-renders the table cannot re-arm the observer, and the sentinel is
-   * observed only while there is a next page and no fetch is in flight. It fires at most once per
-   * approach: it has to be *armed by a real scroll* (an observer created over a short list reports
-   * an already-intersecting target immediately, which is how the whole cursor chain used to load
-   * unattended), and it unobserves itself after firing.
-   */
-  const sentinelState = useRef({ hasMore: Boolean(hasMore), loading: Boolean(isLoadingMore), load: onLoadMore });
-  sentinelState.current = { hasMore: Boolean(hasMore), loading: Boolean(isLoadingMore), load: onLoadMore };
-  const armed = useRef(false);
-  const observerRef = useRef<IntersectionObserver | null>(null);
-
-  useEffect(() => {
-    const sentinel = sentinelRef.current;
-    const root = scrollRef.current;
-    if (!sentinel || !root || typeof IntersectionObserver === 'undefined') return undefined;
-    const tryLoad = () => {
-      const state = sentinelState.current;
-      if (!armed.current || !state.hasMore || state.loading || !state.load) return;
-      armed.current = false;
-      observer.unobserve(sentinel);
-      state.load();
-    };
-    // The observer's own answer, remembered: the scroll handler needs to know whether the sentinel
-    // is inside the trigger zone, and measuring it there cost two forced reflows per scroll event.
-    let sentinelInZone = false;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries.at(-1);
-        if (!entry) return;
-        sentinelInZone = entry.isIntersecting;
-        if (!entry.isIntersecting) {
-          // Left the trigger zone: the next approach may load again.
-          armed.current = true;
-          return;
-        }
-        tryLoad();
-      },
-      { root, rootMargin: '200px 0px' },
-    );
-    observerRef.current = observer;
-    const onScroll = () => {
-      // A real scroll is what arms the sentinel: a mutation or a re-observe must not load a page
-      // the operator did not ask for. This used to also read two `getBoundingClientRect`s per
-      // scroll event — 50 forced reflows over 25 wheel steps in the 402-row trace — to decide the
-      // same thing the observer's 200 px rootMargin already decides. The observer reports the
-      // crossing; the scroll only arms it.
-      armed.current = true;
-      // A short list is already inside the trigger zone when it mounts, so the observer never
-      // reports a crossing; the scroll itself is the only event that can load the next page.
-      if (sentinelInZone) tryLoad();
-    };
-    root.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      root.removeEventListener('scroll', onScroll);
-      observer.disconnect();
-      observerRef.current = null;
-    };
-  }, []);
-
-  // Observe only while a next page exists and none is loading; never re-create the observer.
-  const wantsSentinel = Boolean(hasMore) && !isLoadingMore;
-  useEffect(() => {
-    const observer = observerRef.current;
-    const sentinel = sentinelRef.current;
-    if (!observer || !sentinel) return;
-    if (wantsSentinel) observer.observe(sentinel);
-    else observer.unobserve(sentinel);
-  }, [wantsSentinel]);
-
   /** Focus the row at `index`, scrolling the virtualizer so it is rendered first. */
   const focusRow = useCallback(
     (index: number) => {
@@ -934,7 +862,7 @@ export const JobTable = memo(function JobTable({
     [jobs.length, virtualizer],
   );
 
-  // Focus repair (F3.7): the originating row gets focus back after Back, and the table's
+  // Focus repair: the originating row gets focus back after Back, and the table's
   // roving tabindex moves with it so the next Tab leaves from that row.
   useEffect(() => {
     if (!focusJobId) return undefined;
@@ -1013,7 +941,7 @@ export const JobTable = memo(function JobTable({
     virtualizer.measureElement(node);
   }, [virtualizer]);
 
-  // H2: the header row is part of the row sequence (aria-rowindex=1), so the count includes it and
+  // The header row is part of the row sequence (aria-rowindex=1), so the count includes it and
   // can never be smaller than the highest rendered index.
   const rowCount = ariaRowCount(available, jobs.length);
 
@@ -1050,7 +978,7 @@ export const JobTable = memo(function JobTable({
             />
           ))}
         </div>
-        {/* L8: `row` ownership. The scroller is presentational and the body is the row group, so a
+        {/* `row` ownership. The scroller is presentational and the body is the row group, so a
             real AT associates aria-rowindex/aria-rowcount with the table instead of losing the rows
             inside two generic divs. */}
         <div className="ajm-table__body" role="rowgroup" style={{ height: `${virtualizer.getTotalSize()}px` }}>
@@ -1063,6 +991,7 @@ export const JobTable = memo(function JobTable({
                 key={job.id}
                 job={job}
                 rowIndex={rowIndex}
+                rowOffset={rowOffset}
                 active={rowIndex === active}
                 start={virtualRow.start}
                 columns={columns}
@@ -1080,7 +1009,7 @@ export const JobTable = memo(function JobTable({
             );
           })}
 
-          {/* F4.3: rows that left the list fade out where they stood. Absolutely positioned,
+          {/* Rows that left the list fade out where they stood. Absolutely positioned,
               aria-hidden and inert, so they cost no layout and are never announced. */}
           {ghosts.map((ghost) => (
             <div
@@ -1095,13 +1024,6 @@ export const JobTable = memo(function JobTable({
             </div>
           ))}
         </div>
-        {/* Below the last row: the infinite-scroll trigger. Never focusable, never announced. */}
-        <div ref={sentinelRef} className="ajm-table__sentinel" aria-hidden="true" />
-        {isLoadingMore ? (
-          <div className="ajm-table__loading" role="status" aria-live="polite">
-            Loading more jobs…
-          </div>
-        ) : null}
       </div>
     </div>
   );

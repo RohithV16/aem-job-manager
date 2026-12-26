@@ -8,9 +8,13 @@ import io.github.rohithv16.aem.jobmanager.util.TopicLabels;
 import org.apache.sling.event.jobs.consumer.JobConsumer;
 import org.apache.sling.event.jobs.consumer.JobExecutor;
 import org.osgi.framework.BundleContext;
+import org.osgi.framework.Constants;
+import org.osgi.framework.ServiceEvent;
+import org.osgi.framework.ServiceListener;
 import org.osgi.framework.ServiceReference;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,12 +44,47 @@ public class TopicCatalogImpl implements TopicCatalog {
     private BundleContext bundleContext;
     private final java.util.concurrent.atomic.AtomicReference<Map<String, TopicEntry>> entries =
             new java.util.concurrent.atomic.AtomicReference<>(Map.of());
+    private final java.util.concurrent.atomic.AtomicReference<HandlerCache> handlerCache =
+            new java.util.concurrent.atomic.AtomicReference<>();
+    private volatile ServiceListener serviceListener;
     private volatile long builtRevision = -1;
     private volatile boolean primed;
 
+    private record HandlerCache(long revision, Set<String> topics) {
+    }
+
     @Activate
-    void activate(BundleContext context) {
+    public void activate(BundleContext context) {
         this.bundleContext = context;
+        if (context != null) {
+            ServiceListener listener = event -> {
+                // Registration and unregistration of any JobConsumer / JobExecutor changes the set
+                        // of handled topics; the listener filter already narrows the events.
+                if (event.getType() == ServiceEvent.REGISTERED
+                        || event.getType() == ServiceEvent.UNREGISTERING
+                        || event.getType() == ServiceEvent.MODIFIED) {
+                    handlerCache.set(null);
+                }
+            };
+            String filter = "(|(" + Constants.OBJECTCLASS + "=" + JobConsumer.class.getName()
+                    + ")(" + Constants.OBJECTCLASS + "=" + JobExecutor.class.getName() + "))";
+            try {
+                context.addServiceListener(listener, filter);
+                serviceListener = listener;
+            } catch (org.osgi.framework.InvalidSyntaxException exception) {
+                LOG.warn("Unable to listen for job handler service changes", exception);
+            }
+        }
+    }
+
+    @Deactivate
+    public void deactivate(BundleContext context) {
+        ServiceListener listener = serviceListener;
+        serviceListener = null;
+        handlerCache.set(null);
+        if (listener != null && context != null) {
+            context.removeServiceListener(listener);
+        }
     }
 
     @Override
@@ -212,23 +251,45 @@ public class TopicCatalogImpl implements TopicCatalog {
             value = reference.getProperty(JobExecutor.PROPERTY_TOPICS);
         }
         if (value instanceof String[] array) {
-            return Arrays.asList(array);
+            return trimTopics(Arrays.asList(array));
         }
         if (value instanceof String text) {
-            return List.of(text.split(","));
+            return trimTopics(List.of(text.split(",")));
         }
         return List.of();
     }
 
+        /** Comma-separated properties commonly contain spaces ("a, b"), which used to drop topics. */
+    private static List<String> trimTopics(List<String> values) {
+        List<String> trimmed = new ArrayList<>(values.size());
+        for (String value : values) {
+            if (value != null) {
+                String candidate = value.trim();
+                if (!candidate.isEmpty()) {
+                    trimmed.add(candidate);
+                }
+            }
+        }
+        return trimmed;
+    }
+
     @Override
     public Set<String> handlerTopics() {
-        Set<String> topics = new LinkedHashSet<>();
-        if (bundleContext == null) {
-            return topics;
+        long revision = settings == null ? -1L : settings.revision();
+        HandlerCache cached = handlerCache.get();
+        if (cached != null && cached.revision() == revision) {
+            return cached.topics();
         }
+        Set<String> topics = new LinkedHashSet<>();
+        if (bundleContext != null) {
         collectTopics(JobConsumer.class, topics);
         collectTopics(JobExecutor.class, topics);
-        return topics;
+        }
+        Set<String> snapshot = Set.copyOf(topics);
+        HandlerCache fresh = new HandlerCache(revision, snapshot);
+        handlerCache.compareAndSet(null, fresh);
+        HandlerCache current = handlerCache.get();
+        return current != null && current.revision() == revision ? current.topics() : snapshot;
     }
 
     @Override

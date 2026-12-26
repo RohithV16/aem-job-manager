@@ -9,7 +9,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * F1.4: the requested states are pushed down to Sling's query types instead of being filtered out
+ * The requested states are pushed down to Sling's query types instead of being filtered out
  * of a generic scan, so the per-query limit is spent on jobs the caller asked for.
  */
 class JobQueryTypesTest {
@@ -34,10 +34,11 @@ class JobQueryTypesTest {
     }
 
     @Test
-    void aRawStateReplacesTheBucketExpansion() {
-        assertEquals(Set.of(JobManager.QueryType.GIVEN_UP),
+    void aRawStateWidensTheBucketExpansionInsteadOfNarrowingIt() {
+        assertEquals(Set.of(JobManager.QueryType.ERROR, JobManager.QueryType.GIVEN_UP,
+                        JobManager.QueryType.DROPPED),
                 Set.copyOf(JobQueryServiceImpl.queryTypes(query(Set.of("FAILED"), Set.of("GIVEN_UP")))),
-                "FAILED plus a raw state must not also scan ERROR and DROPPED");
+                "adding a raw state to FAILED must never drop ERROR and DROPPED");
     }
 
     @Test
@@ -57,12 +58,12 @@ class JobQueryTypesTest {
     }
 
     @Test
-    void everyRawStateMapsToItsOwnQueryType() {
+    void everyRawStateOnItsOwnMapsToItsOwnQueryType() {
         for (String raw : new String[] { "ERROR", "GIVEN_UP", "DROPPED", "ACTIVE", "QUEUED",
                 "SUCCEEDED", "STOPPED" }) {
             assertEquals(Set.of(JobManager.QueryType.valueOf(raw)),
-                    Set.copyOf(JobQueryServiceImpl.queryTypes(query(Set.of("FAILED"), Set.of(raw)))),
-                    raw + " must scan exactly its own type");
+                    Set.copyOf(JobQueryServiceImpl.queryTypes(query(Set.of(), Set.of(raw)))),
+                    raw + " on its own must scan exactly its own type");
         }
     }
 

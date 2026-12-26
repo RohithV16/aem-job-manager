@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class JobManagerSettingsTest {
 
-    /** Keys whose absence from the PID changes behaviour and is tracked separately (H3). */
+    /** Keys whose absence from the PID changes behaviour and is tracked separately. */
     private static final Map<String, Object> EXPLICIT = Map.of(
             "topicPrefixes", new String[0],
             "allowOotbOperations", Boolean.FALSE);

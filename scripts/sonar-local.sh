@@ -34,7 +34,7 @@ for argument in "$@"; do
     --no-tests) TESTS=0 ;;
     --stop)     STOP=1 ;;
     -h|--help)  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "unknown option: $argument (try --help)" >&2; exit 2 ;;
+    *) echo "unknown option: $argument (try --help)" >&2; exit 2;;
   esac
 done
 
@@ -62,6 +62,14 @@ if [ -z "$TOKEN" ] && [ -f "$HOME/.sonar-token" ]; then
   TOKEN="$(head -n 1 "$HOME/.sonar-token" | tr -d '[:space:]')"
 fi
 [ -n "$TOKEN" ] || die "no token — export SONAR_TOKEN or put it on line 1 of ~/.sonar-token"
+# Keep the token out of `curl -u` and `sonar-scanner -Dsonar.token` process arguments.
+export SONAR_TOKEN="$TOKEN"
+NETRC_FILE="$(mktemp "${TMPDIR:-/tmp}/ajm-sonar-netrc.XXXXXX")"
+# SonarQube accepts the token as the Basic auth user with an empty password.
+(umask 077; printf 'machine %s\nlogin %s\npassword \n' \
+    "$(printf '%s' "$HOST_URL" | sed -E 's#^https?://##; s#[/:].*$##')" "$TOKEN" > "$NETRC_FILE")
+chmod 600 "$NETRC_FILE"
+trap 'rm -f "$NETRC_FILE"' EXIT
 
 # ── server ───────────────────────────────────────────────────────────────────────────────────────
 is_up() { curl -sf -m 3 "$HOST_URL/api/system/status" 2>/dev/null | grep -q '"status":"UP"'; }
@@ -103,32 +111,41 @@ fi
 # ── analysis ────────────────────────────────────────────────────────────────────────────────────
 say "Scanning"
 cd "$ROOT"
+SCAN_LOG="$(mktemp "${TMPDIR:-/tmp}/ajm-sonar-scan.XXXXXX")"
+set +e
 sonar-scanner \
   -Dsonar.projectKey="$PROJECT_KEY" \
   -Dsonar.host.url="$HOST_URL" \
-  -Dsonar.token="$TOKEN" \
   -Dsonar.scm.disabled=true \
   -Dsonar.coverage.jacoco.xmlReportPaths="$ROOT/core/target/site/jacoco/jacoco.xml" \
   -Dsonar.javascript.lcov.reportPaths="$ROOT/ui.frontend/coverage/lcov.info" \
-  2>&1 | grep -E "ANALYSIS SUCCESSFUL|EXECUTION (SUCCESS|FAILURE)|ERROR" || true
+  2>&1 | tee "$SCAN_LOG" | grep -E "ANALYSIS SUCCESSFUL|EXECUTION (SUCCESS|FAILURE)|ERROR"
+SCANNER_STATUS="${PIPESTATUS[0]}"
+set -e
+if [ "$SCANNER_STATUS" -ne 0 ]; then
+  tail -n 40 "$SCAN_LOG" >&2
+  rm -f "$SCAN_LOG"
+  die "sonar-scanner failed (exit $SCANNER_STATUS)"
+fi
+rm -f "$SCAN_LOG"
 
 # ── wait for the compute engine, then report ────────────────────────────────────────────────────
 say "Waiting for the analysis to be processed"
 for _ in $(seq 1 40); do
-  status="$(curl -sf -m 5 -u "$TOKEN:" \
+  status="$(curl -sf -m 5 --netrc-file "$NETRC_FILE" \
     "$HOST_URL/api/measures/component?component=$PROJECT_KEY&metricKeys=ncloc" 2>/dev/null || true)"
   case "$status" in *ncloc*) break ;; esac
   sleep 3
 done
 
 read_metric() {
-  curl -sf -m 10 -u "$TOKEN:" \
+  curl -sf -m 10 --netrc-file "$NETRC_FILE" \
     "$HOST_URL/api/measures/component?component=$PROJECT_KEY&metricKeys=$1" 2>/dev/null \
     | python3 -c "import json,sys; m=json.load(sys.stdin)['component'].get('measures',[]); print(m[0]['value'] if m else '?')" \
       2>/dev/null || echo "?"
 }
 
-ISSUES="$(curl -sf -m 10 -u "$TOKEN:" \
+ISSUES="$(curl -sf -m 10 --netrc-file "$NETRC_FILE" \
   "$HOST_URL/api/issues/search?componentKeys=$PROJECT_KEY&resolved=false&ps=1" 2>/dev/null \
   | python3 -c "import json,sys; print(json.load(sys.stdin)['total'])" 2>/dev/null || echo "?")"
 
@@ -148,7 +165,7 @@ case "$ISSUES" in
   0) echo; echo "OK — no open issues."; exit 0 ;;
   '?') echo; echo "Could not read the issue count; open the dashboard." >&2; exit 1 ;;
   *) echo; echo "$ISSUES open issue(s):" >&2
-     curl -sf -m 10 -u "$TOKEN:" \
+     curl -sf -m 10 --netrc-file "$NETRC_FILE" \
        "$HOST_URL/api/issues/search?componentKeys=$PROJECT_KEY&resolved=false&ps=50" 2>/dev/null \
        | python3 -c "
 import json, sys

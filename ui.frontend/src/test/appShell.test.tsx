@@ -22,7 +22,7 @@ import {
   fetchStats, fetchTriggerTemplate, grantElevation, listSharedViews, revokeElevation, saveSharedView,
 } from '../api/client';
 import { TIMEZONE_KEY } from '../lib/timezone';
-
+import { publishStatus } from '../lib/statusStore';
 
 const summary: Summary = { total: 2, active: 1, queued: 0, succeeded: 0, failed: 1, stopped: 0 };
 
@@ -89,6 +89,9 @@ beforeEach(() => {
   });
   window.localStorage.clear();
   window.history.replaceState(null, '', '/');
+  // statusStore is a module singleton: reset it so a prior test's in-flight poll never
+  // leaves the Topbar refresh button disabled.
+  publishStatus({ busy: 0, refreshing: false });
   vi.clearAllMocks();
 
   vi.mocked(fetchMeta).mockResolvedValue(meta());
@@ -335,7 +338,7 @@ describe('the access screen error states', () => {
   });
 
   it('tells an unauthenticated user to sign in rather than retrying', async () => {
-    // Any 401 flips the shell to the session-expired screen (F1.2), whatever the code says.
+    // Any 401 flips the shell to the session-expired screen, whatever the code says.
     vi.mocked(fetchMeta).mockRejectedValueOnce(new ApiError(401, 'UNAUTHORIZED', 'Authentication required.'));
     renderShell();
 
@@ -776,7 +779,7 @@ describe('the break-glass dialog', () => {
   });
 });
 
-describe('the Admin tools list (F24)', () => {
+describe('the Admin tools list', () => {
   const topology = {
     profile: 'sdk', tier: 'author', mutableApps: true, selfServiceConfig: true,
     installPermitted: true, packageManager: true, cloud: false, sdk: true,
@@ -825,7 +828,7 @@ describe('the Admin tools list (F24)', () => {
   });
 });
 
-describe('the topbar chrome (F20, F26)', () => {
+describe('the topbar chrome', () => {
   const chrome = {
     meta: meta(),
     autoRefresh: 30,
@@ -1102,7 +1105,7 @@ describe('the rail from a full job page', () => {
   });
 });
 
-describe('the refinements wired through the shell (#1/#5/#6a/#10/#13)', () => {
+describe('the refinements wired through the shell', () => {
   it('flips the display time-zone preference, persists it and follows another tab', async () => {
     renderShell();
     await jobsReady();

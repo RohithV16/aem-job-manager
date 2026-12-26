@@ -3,7 +3,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 import org.apache.sling.event.jobs.Job;
 
 /**
- * Finds the clone a job produced (F2.1), for the duplicate guard and the reverse link.
+ * Finds the clone a job produced, for the duplicate guard and the reverse link.
  *
  * <p>{@code JobManager#getJob(String, Map)} is the intended API and is tried first, but its
  * template filter does not reliably match job properties whose name contains a namespace prefix on

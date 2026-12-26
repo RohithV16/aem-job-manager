@@ -219,7 +219,7 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void aLiveRecordIsTheActiveGrantAndIsCachedForTheNextRead() {
+    void aLiveRecordIsTheActiveGrantAndIsRevalidatedForImmediateRevocation() {
         store();
         storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), null);
@@ -231,8 +231,9 @@ class ElevationServiceImplTest {
         assertTrue(state.active());
         service.active("alice");
         try {
-            // One resolver for the first read; the second is answered from that user's cache entry.
-            verify(factory, times(1)).getServiceResourceResolver(any());
+            // active grants are validated against the shared store on every write gate so
+        // a cross-pod revocation takes effect immediately rather than after a 2 s cache TTL.
+            verify(factory, times(2)).getServiceResourceResolver(any());
         } catch (LoginException exception) {
             throw new AssertionError(exception);
         }
