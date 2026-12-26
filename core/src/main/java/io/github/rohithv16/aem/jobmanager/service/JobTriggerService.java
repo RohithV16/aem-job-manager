@@ -29,7 +29,7 @@ public interface JobTriggerService {
      * the servlet); template keys the operator left untouched are absent from it by design.
      */
     record TriggerCommand(String topic, Map<String, Object> params, List<String> removeKeys,
-                          String templateJobId, String reason, String requestId, String actor,
+                          String templateJobId, String reason, String requestId, String user,
                           JobDtos.Capabilities capabilities) {
     }
 

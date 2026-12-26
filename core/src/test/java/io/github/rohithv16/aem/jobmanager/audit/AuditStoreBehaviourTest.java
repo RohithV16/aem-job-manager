@@ -1,11 +1,13 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
+import io.github.rohithv16.aem.jobmanager.api.support.AuditRequest;
 import io.github.rohithv16.aem.jobmanager.audit.impl.AuditServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
+import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.resource.ModifiableValueMap;
 import org.apache.sling.api.resource.PersistenceException;
 import org.apache.sling.api.resource.Resource;
@@ -17,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.AdditionalAnswers;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.lang.reflect.Field;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -87,7 +91,10 @@ class AuditStoreBehaviourTest {
         assertEquals(1L, service.count(), "exactly one record node, no housekeeping node beside it");
         Resource stored = firstRecord(LocalDate.now());
         assertNotNull(stored);
-        assertEquals("STOP", stored.getValueMap().get("action", String.class));
+        ValueMap written = stored.getValueMap();
+        assertEquals("STOP", written.get("action", String.class));
+        assertEquals("admin", written.get("user", String.class), "new rows store the user key");
+        assertFalse(written.containsKey("actor"), "new rows never write the legacy actor key");
     }
 
     @Test
@@ -188,6 +195,57 @@ class AuditStoreBehaviourTest {
 
         assertEquals(1, page.total());
         assertEquals("legacy-req", page.records().get(0).metadata().get("requestId"));
+    }
+
+    @Test
+    void aLegacyRowWithOnlyActorIsExposedAsUserAndMatchedByUserFilterAndLastActivity()
+            throws Exception {
+        long created = System.currentTimeMillis();
+        LocalDate today = AuditDates.today();
+        context.create().resource(bucketPath(today) + "/" + String.format("%013d-legacy", created),
+                "jcr:primaryType", "nt:unstructured",
+                "created", new java.util.Date(created),
+                "action", "STOP", "actor", "legacy-admin", "role", "admin", "outcome", "OK",
+                "message", "legacy row", "metadata", "{\"elevationActor\":\"legacy-admin\"}");
+
+        JobDtos.AuditPage page = service.query(new AuditQuery(today.minusDays(1), today,
+                null, "legacy", null, null, null, 50));
+
+        assertEquals(1, page.total());
+        JobDtos.AuditRecord record = page.records().get(0);
+        assertEquals("legacy-admin", record.user());
+        assertEquals("legacy-admin", record.authenticatedAs());
+        assertEquals("legacy-admin", record.effectiveUser());
+        assertEquals("legacy-admin", record.metadata().get("elevationUser"));
+        assertFalse(record.metadata().containsKey("elevationActor"),
+                "legacy metadata key must not leak through the API");
+        assertEquals(created, service.lastActivity(Set.of("legacy-admin"), 7).get("legacy-admin"));
+
+        SlingHttpServletResponse response = mock(SlingHttpServletResponse.class);
+        StringWriter csv = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(csv));
+        AuditRequest.writeCsv(response, page, "Production");
+
+        String line = csv.toString().split("\n")[1];
+        assertTrue(line.startsWith(created + ",STOP,legacy-admin,"), line);
+    }
+
+    @Test
+    void aBlankStoredUserFallsBackToTheLegacyActor() {
+        long created = System.currentTimeMillis();
+        LocalDate today = AuditDates.today();
+        context.create().resource(bucketPath(today) + "/" + String.format("%013d-blankuser", created),
+                "jcr:primaryType", "nt:unstructured",
+                "created", new java.util.Date(created),
+                "action", "STOP", "user", "   ", "actor", "blank-user", "role", "admin",
+                "outcome", "OK", "message", "blank user row");
+
+        JobDtos.AuditPage page = service.query(new AuditQuery(today.minusDays(1), today,
+                null, "blank-user", null, null, null, 50));
+
+        assertEquals(1, page.total());
+        assertEquals("blank-user", page.records().get(0).user());
+        assertEquals(created, service.lastActivity(Set.of("blank-user"), 7).get("blank-user"));
     }
 
     @Test
@@ -330,7 +388,7 @@ class AuditStoreBehaviourTest {
                     + index;
             context.create().resource(bucketPath(day) + "/" + String.format("%013d", created) + "-r" + index,
                     "created", java.util.Date.from(Instant.ofEpochMilli(created)),
-                    "action", "STOP", "actor", "admin", "outcome", "OK");
+                    "action", "STOP", "user", "admin", "outcome", "OK");
         }
     }
 

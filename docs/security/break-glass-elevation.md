@@ -131,7 +131,7 @@ is cleared on the next nightly retention run and is not reported as an `EXPIRED`
 
 There is no separate `ELEVATION_REVOKE` audit action: the revoke row is `ELEVATION` with outcome
 `OK`. `ELEVATION_REVOKE` is only the notification-relay event name. The grant id is stamped as
-`metadata.elevation` (with `metadata.elevationActor`) on every write made while it was live.
+`metadata.elevation` (with `metadata.elevationUser`) on every write made while it was live.
 
 | Symptom | Cause |
 | --- | --- |

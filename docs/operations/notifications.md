@@ -26,7 +26,7 @@ success digest.
 | Class | Events | Delivery | Routing switch | What it carries |
 | --- | --- | --- | --- | --- |
 | **Failures** | Background job failures (`JOB_FAILED`, captured into quarantine), action batches with at least one failed item | **Immediate** | `relayNotifyFailures` (default `true`) | Background failures: job id, topic, queue, state, result message, quarantine id, stack/log excerpt. Failed action batches: action summary and per-item outcomes. Email attaches a redacted `.txt` log for **every** recipient |
-| **Write operations** | Applied/skipped actions (`STOP`, `RETRY`, …), job trigger, elevation grant/revoke, quarantine redrive/redact | **Immediate** | `relayNotifyOperations` (default `true`) | Actor user id, role, reason, previous/observed state, job id, outcome details, console link |
+| **Write operations** | Applied/skipped actions (`STOP`, `RETRY`, …), job trigger, elevation grant/revoke, quarantine redrive/redact | **Immediate** | `relayNotifyOperations` (default `true`) | User id, role, reason, previous/observed state, job id, outcome details, console link |
 | **Successes** | Newly succeeded jobs since the last cursor | **Batched cron digest** | `relayNotifySuccesses` (default `false`) | One grouped message per run with job id, topic, finished time, result message; counts as one notification |
 
 ### Example failure notification
@@ -36,7 +36,7 @@ An anonymized failure message looks like this:
 ```text
 AEM Job Manager · failure
 Action: JOB_FAILED
-Actor: system
+User: system
 Job id: 2026/12/17/13-01-34_153
 Topic: com/acme/import
 Queue: default
@@ -55,7 +55,7 @@ Open: https://author.example.com/apps/aem-job-manager/content/dashboard.html
 - At most **10** job lines are included; larger batches end with `- … N more (see the console)`.
 - **Slack** receives `{"text": "…"}`.
 - **Teams** receives the Workflows adaptive-card envelope with one wrapped `TextBlock`.
-- **Email** is a multipart email with subject `[AEM Job Manager] <action> by <actor>` (failures
+- **Email** is a multipart email with subject `[AEM Job Manager] <action> by <user>` (failures
   insert `FAILURE ` before the action; success digests use
   `[AEM Job Manager] SUCCESS digest (N jobs)`) and the same text as the body plus the `.txt`
   attachment for failures.

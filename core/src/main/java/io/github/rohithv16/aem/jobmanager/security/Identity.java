@@ -72,7 +72,7 @@ public final class Identity {
         boolean claimedImpersonation = claim != null && !claim.equalsIgnoreCase(effective);
         boolean impersonating = claimedImpersonation || sudo;
         String namedImpersonator = claimedImpersonation ? claim : null;
-        // When impersonating with a named actor, the credential belongs to the impersonator;
+        // When impersonating with a named user, the credential belongs to the impersonator;
         // recording the impersonated user as authenticatedAs would misattribute the request.
         // The raw claim is never substituted for authenticatedAs on an ordinary session.
         String authenticated = namedImpersonator != null ? namedImpersonator : effective;
@@ -97,8 +97,8 @@ public final class Identity {
             java.util.List<String> claims = headerValues(request, settings.impersonatorHeader());
             if (claims.size() > 1) {
                 // Multiple x-ims-impersonator headers are never trusted as an authenticated
-                // identity: mark impersonating with no claimed actor, so writes stay blocked and
-            // no caller-chosen name reaches authenticatedAs or actor.
+                // identity: mark impersonating with no claimed user, so writes stay blocked and
+            // no caller-chosen name reaches authenticatedAs or user.
                 return of(effective, null, true);
             }
             return of(effective, claims.isEmpty() ? null : claims.get(0), sudo);
@@ -110,11 +110,11 @@ public final class Identity {
     }
 
     /**
-     * The identity to print in the {@code actor} column. When impersonating, both principals are
-     * present in one string, so even a consumer that only reads {@code actor} cannot mistake the
+     * The identity to print in the {@code user} column. When impersonating, both principals are
+     * present in one string, so even a consumer that only reads {@code user} cannot mistake the
      * write for the impersonated user's own.
      */
-    public String actor() {
+    public String user() {
         if (impersonating && impersonator != null) {
             return impersonator + " as " + effectiveUser;
         }

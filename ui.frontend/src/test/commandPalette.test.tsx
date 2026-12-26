@@ -173,6 +173,26 @@ describe('opening and closing', () => {
     main.remove();
   });
 
+  it('cancels a pending route-change focus when another command runs', async () => {
+    const main = document.createElement('main');
+    main.id = 'ajm-main';
+    main.tabIndex = -1;
+    document.body.appendChild(main);
+    const run = vi.fn();
+    const navCommands = [
+      { id: 'tab:audit', label: 'Go to audit', group: 'Navigate', kind: 'command' as const, run },
+    ];
+    render(
+      <CommandPalette open commands={navCommands} jobs={[]} onOpenJob={() => undefined} onClose={() => undefined} />,
+    );
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await nextFrame();
+    await nextFrame();
+    expect(run).toHaveBeenCalledTimes(1);
+    main.remove();
+  });
+
   it('focuses the text field on open', async () => {
     renderPalette();
     await nextFrame();

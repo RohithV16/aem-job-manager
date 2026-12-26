@@ -113,7 +113,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
     }
 
     @Override
-    public boolean claim(String requestId, String fingerprint, String action, String actor, int jobCount) {
+    public boolean claim(String requestId, String fingerprint, String action, String user, int jobCount) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             // Without the store the batch would run unguarded; the caller decides, and it decides
@@ -121,7 +121,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
             throw new IllegalStateException("The action request store is unavailable.");
         }
         try {
-            return claimOn(resolver, requestId, fingerprint, action, actor, jobCount) != null;
+            return claimOn(resolver, requestId, fingerprint, action, user, jobCount) != null;
         } catch (PersistenceException exception) {
             resolver.revert();
             // A concurrent submission creates the same node first - that is a race, and the loser
@@ -142,14 +142,14 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
      * marks a reclaimed claim incomplete in the same session, exactly as the interface callers do.
      */
     public ClaimAttempt claimAndReadApplied(String requestId, String fingerprint, String action,
-                                            String actor, int jobCount) {
+                                            String user, int jobCount) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             throw new IllegalStateException("The action request store is unavailable.");
         }
         try {
             boolean hadPrior = resolver.getResource(path(requestId)) != null;
-            String owner = claimOn(resolver, requestId, fingerprint, action, actor, jobCount);
+            String owner = claimOn(resolver, requestId, fingerprint, action, user, jobCount);
             if (owner == null) {
                 return new ClaimAttempt(false, null, hadPrior, Set.of());
             }
@@ -198,7 +198,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
      * held, completed, fail-closed incomplete, or lost to a concurrent claimant.
      */
     private String claimOn(ResourceResolver resolver, String requestId, String fingerprint,
-                           String action, String actor, int jobCount) throws PersistenceException {
+                           String action, String user, int jobCount) throws PersistenceException {
         String path = path(requestId);
         String owner = ClaimService.newOwner();
         Resource existing = resolver.getResource(path);
@@ -229,7 +229,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
             reclaim.put(KEY_STATUS, STATUS_IN_PROGRESS);
             reclaim.put(KEY_FINGERPRINT, fingerprint);
             reclaim.put("action", action);
-            reclaim.put("actor", actor);
+            reclaim.put("user", user);
             reclaim.put("jobCount", (long) jobCount);
             reclaim.put(KEY_CREATED, java.util.Date.from(Instant.now()));
             // Commit the new owner, then refresh and re-read: a concurrent reclaimer sees the
@@ -244,7 +244,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
         properties.put(KEY_STATUS, STATUS_IN_PROGRESS);
         properties.put(KEY_FINGERPRINT, fingerprint);
         properties.put("action", action);
-        properties.put("actor", actor);
+        properties.put("user", user);
         properties.put("jobCount", (long) jobCount);
         properties.put(KEY_CREATED, java.util.Date.from(Instant.now()));
         return ClaimService.create(resolver, path, () -> parent, requestId, properties, owner)

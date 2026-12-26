@@ -37,6 +37,18 @@ When handling a feature, bug fix, or other code change:
 2. Always Deploy to aem and check the code changes waether it is working or not either if it is an API or visual change, use the browser skills to check it.
 2. Do **not** add or update test cases / documentation / changelog until the change is ready to raise a PR (or the user explicitly asks to update tests for the PR).
 
+## Raising a PR
+When the change is ready to raise a PR (or the user asks to raise a PR / invokes `/raise-pr`), follow
+the project command in `.opencode/commands/raise-pr.md`:
+- Update tests, `CHANGELOG.md`, docs/site pages, and diagrams as needed for the change.
+- Verify with the full gates (Maven, frontend typecheck/coverage, relevant E2E/site checks), deploy
+  to local AEM and verify UI/API behavior in the browser, then run `bash scripts/sonar-local.sh --no-start`
+  with exit code `0` and no open Sonar issues.
+- Run an independent subagent review and repeat fix → test → fresh review until no unresolved
+  findings remain. Re-run final gates after the last fix before committing.
+- Commit/push, open the PR using the repository template, and watch the PR CI/Sonar checks until
+  they finish; do not report success while checks are pending or failing.
+
 <!-- CODEGRAPH_START -->
 ## CodeGraph
 

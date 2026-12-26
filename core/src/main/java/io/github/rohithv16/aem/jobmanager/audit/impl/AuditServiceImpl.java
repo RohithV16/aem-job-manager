@@ -57,7 +57,8 @@ public class AuditServiceImpl implements AuditService {
     private static final Logger LOG = LoggerFactory.getLogger(AuditServiceImpl.class);
     private static final String KEY_ACTION = "action";
     private static final String KEY_CREATED = "created";
-    private static final String KEY_ACTOR = "actor";
+    private static final String KEY_USER = "user";
+    private static final String LEGACY_USER_PROPERTY = "actor";
     private static final String KEY_JOB_ID = "jobId";
     private static final String KEY_OUTCOME = "outcome";
     private static final String KEY_REQUEST_ID = "requestId";
@@ -75,7 +76,7 @@ public class AuditServiceImpl implements AuditService {
             KEY_REQUEST_ID, "clientRequestId", "clientTraceId", "environment",
             KEY_AUTHENTICATED_AS, KEY_EFFECTIVE_USER, "action", KEY_OUTCOME,
             "impersonating", "impersonator", "impersonatorClaim", "tier",
-            "elevation", "elevationActor", "category", "transport");
+            "elevation", "elevationUser", "category", "transport");
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -120,7 +121,7 @@ public class AuditServiceImpl implements AuditService {
         // NDJSON `created` and the JCR row's `created` can never disagree (1970 vs today).
         long created = event.created() > 0 ? event.created() : System.currentTimeMillis();
         if (event.created() != created) {
-            event = new AuditEvent(event.action(), event.actor(), event.role(), event.jobId(),
+            event = new AuditEvent(event.action(), event.user(), event.role(), event.jobId(),
                     event.topic(), event.outcome(), event.message(), event.remoteIp(),
                     event.userAgent(), event.durationMs(), event.metadata(), created);
         }
@@ -183,7 +184,7 @@ public class AuditServiceImpl implements AuditService {
                 && (metadata == null || scrubbed.equals(metadata))) {
             return event;
         }
-        return new AuditEvent(event.action(), event.actor(), event.role(), event.jobId(),
+        return new AuditEvent(event.action(), event.user(), event.role(), event.jobId(),
                 event.topic(), event.outcome(), message, event.remoteIp(), event.userAgent(),
                 event.durationMs(), scrubbed, event.created());
     }
@@ -234,7 +235,7 @@ public class AuditServiceImpl implements AuditService {
                     properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
                     properties.put(KEY_CREATED, java.util.Date.from(Instant.ofEpochMilli(created)));
                     put(properties, KEY_ACTION, event.action());
-                    put(properties, KEY_ACTOR, event.actor());
+                    put(properties, KEY_USER, event.user());
                     put(properties, "role", event.role());
                     put(properties, KEY_JOB_ID, event.jobId());
                     put(properties, "topic", event.topic());
@@ -386,7 +387,7 @@ public class AuditServiceImpl implements AuditService {
             metadata.putAll(event.metadata());
         }
         metadata.put("environment", stamp);
-        return new AuditEvent(event.action(), event.actor(), event.role(), event.jobId(),
+        return new AuditEvent(event.action(), event.user(), event.role(), event.jobId(),
                 event.topic(), event.outcome(), event.message(), event.remoteIp(),
                 event.userAgent(), event.durationMs(), metadata, event.created());
     }
@@ -486,10 +487,10 @@ public class AuditServiceImpl implements AuditService {
                 && !query.action().equalsIgnoreCase(text(values, KEY_ACTION, UNKNOWN_UPPER))) {
             return false;
         }
-        if (query.actor() != null) {
-            String actor = text(values, KEY_ACTOR, UNKNOWN_LOWER);
-            if (actor == null || !actor.toLowerCase(java.util.Locale.ROOT)
-                    .contains(query.actor().toLowerCase(java.util.Locale.ROOT))) {
+        if (query.user() != null) {
+            String user = storedUser(values, UNKNOWN_LOWER);
+            if (user == null || !user.toLowerCase(java.util.Locale.ROOT)
+                    .contains(query.user().toLowerCase(java.util.Locale.ROOT))) {
                 return false;
             }
         }
@@ -673,22 +674,22 @@ public class AuditServiceImpl implements AuditService {
             Map<String, Long> found) {
         ValueMap values = child.getValueMap();
         java.util.Date created = values.get(KEY_CREATED, java.util.Date.class);
-        String actor = values.get(KEY_ACTOR, "");
+        String rowUser = storedUser(values, "");
         String authenticatedAs = values.get(KEY_AUTHENTICATED_AS, "");
         String effectiveUser = values.get(KEY_EFFECTIVE_USER, "");
         long millis = created == null ? 0L : created.getTime();
         for (String user : userIds) {
-            if (matchesUser(user, actor, authenticatedAs, effectiveUser)) {
+            if (matchesUser(user, rowUser, authenticatedAs, effectiveUser)) {
                 found.merge(user, millis, Math::max);
             }
         }
     }
 
-    private static boolean matchesUser(String user, String actor, String authenticatedAs,
+    private static boolean matchesUser(String userId, String rowUser, String authenticatedAs,
                                        String effectiveUser) {
-        return user != null && (user.equals(actor) || user.equals(authenticatedAs)
-                || user.equals(effectiveUser)
-                || (actor != null && actor.startsWith(user + " as ")));
+        return userId != null && (userId.equals(rowUser) || userId.equals(authenticatedAs)
+                || userId.equals(effectiveUser)
+                || (rowUser != null && rowUser.startsWith(userId + " as ")));
     }
 
     @Override
@@ -730,12 +731,12 @@ public class AuditServiceImpl implements AuditService {
         ValueMap values = resource.getValueMap();
         java.util.Date created = values.get(KEY_CREATED, java.util.Date.class);
         long createdMs = created == null ? nameTimestamp(resource.getName()) : created.getTime();
-        String actor = text(values, KEY_ACTOR, UNKNOWN_LOWER);
+        String user = storedUser(values, UNKNOWN_LOWER);
         return new JobDtos.AuditRecord(
                 resource.getName(),
                 createdMs,
                 text(values, KEY_ACTION, UNKNOWN_UPPER),
-                actor,
+                user,
                 text(values, "role", "none"),
                 text(values, KEY_JOB_ID, null),
                 text(values, "topic", null),
@@ -745,8 +746,17 @@ public class AuditServiceImpl implements AuditService {
                 text(values, "userAgent", null),
                 values.get("durationMs", 0L),
                 metadata(values.get("metadata", String.class)),
-                text(values, KEY_AUTHENTICATED_AS, actor),
-                text(values, KEY_EFFECTIVE_USER, actor));
+                text(values, KEY_AUTHENTICATED_AS, user),
+                text(values, KEY_EFFECTIVE_USER, user));
+    }
+
+    private static String storedUser(ValueMap values, String fallback) {
+        String user = values.get(KEY_USER, String.class);
+        if (user != null && !user.isBlank()) {
+            return limit(user);
+        }
+        String legacy = values.get(LEGACY_USER_PROPERTY, String.class);
+        return legacy == null || legacy.isBlank() ? fallback : limit(legacy);
     }
 
     private Map<String, String> metadata(String value) {
@@ -754,7 +764,14 @@ public class AuditServiceImpl implements AuditService {
             return Map.of();
         }
         try {
-            return Json.MAPPER.readValue(value, new TypeReference<Map<String, String>>() { });
+            Map<String, String> parsed = new LinkedHashMap<>(
+                    Json.MAPPER.readValue(value, new TypeReference<Map<String, String>>() { }));
+            // Legacy rows stored the elevation principal as elevationActor; expose only the new key.
+            String legacyElevation = parsed.remove("elevationActor");
+            if (legacyElevation != null) {
+                parsed.putIfAbsent("elevationUser", legacyElevation);
+            }
+            return parsed;
         } catch (Exception exception) {
             return Map.of();
         }

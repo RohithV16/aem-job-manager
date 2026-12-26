@@ -80,7 +80,7 @@ for (const file of htmlFiles) {
     linkCount += 1;
     if (!raw || raw.startsWith('#') || raw.startsWith('//')) continue;
     if (/^(https?:|mailto:|tel:|data:|javascript:|blob:)/i.test(raw)) continue;
-    if (/\{[^}]+\}/.test(raw) || raw.includes('undefined')) continue;
+    if (raw.includes('{') || raw.includes('}') || raw.includes('undefined')) continue;
     const hashIndex = raw.indexOf('#');
     const hash = hashIndex >= 0 ? raw.slice(hashIndex + 1) : '';
     let pathPart = hashIndex >= 0 ? raw.slice(0, hashIndex) : raw;

@@ -568,8 +568,8 @@ public class QuarantineServiceImpl implements QuarantineService {
     // --- redrive --------------------------------------------------------------------------------
 
     @Override
-    public JobDtos.RedriveResponse redrive(String id, String actor) {
-        return redrive(id, actor, null);
+    public JobDtos.RedriveResponse redrive(String id, String user) {
+        return redrive(id, user, null);
     }
 
     /**
@@ -578,7 +578,7 @@ public class QuarantineServiceImpl implements QuarantineService {
      * for a different record is refused.
      */
     @Override
-    public JobDtos.RedriveResponse redrive(String id, String actor, String requestId) {
+    public JobDtos.RedriveResponse redrive(String id, String user, String requestId) {
         JobDtos.QuarantineRecord entry = read(id);
         String key = normalizeRequestId(requestId);
         if (key != null) {
@@ -616,7 +616,7 @@ public class QuarantineServiceImpl implements QuarantineService {
             }
         });
         properties.put("ajm:requeuedFrom", entry.jobId());
-        properties.put("ajm:requeuedBy", actor == null ? UNKNOWN : actor);
+        properties.put("ajm:requeuedBy", user == null ? UNKNOWN : user);
         properties.put("ajm:requeuedAt", Instant.now().toString());
         properties.put("ajm:rootJobId", entry.jobId());
         if (key != null) {
@@ -987,7 +987,7 @@ public class QuarantineServiceImpl implements QuarantineService {
      * says which of those apply rather than implying the value is gone everywhere.</p>
      */
     @Override
-    public JobDtos.RedactionResult redact(String id, String actor, String reason) {
+    public JobDtos.RedactionResult redact(String id, String user, String reason) {
         requireId(id);
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
@@ -1005,9 +1005,9 @@ public class QuarantineServiceImpl implements QuarantineService {
             if (already) {
                 cleared.addAll(List.of(stored.get("redactedFields", new String[0])));
             } else {
-                cleared.addAll(applyRedaction(resolver, node, stored, actor, reason));
+                cleared.addAll(applyRedaction(resolver, node, stored, user, reason));
             }
-            return new JobDtos.RedactionResult(id, actor, reason, List.copyOf(cleared), already,
+            return new JobDtos.RedactionResult(id, user, reason, List.copyOf(cleared), already,
                     versioningDetail.startsWith("versionable"), versioningDetail,
                     IRREVERSIBILITY_CAVEAT, Instant.now().toString());
         } catch (ApiException exception) {
@@ -1022,12 +1022,12 @@ public class QuarantineServiceImpl implements QuarantineService {
     }
 
     private static List<String> applyRedaction(ResourceResolver resolver, Resource node,
-            ValueMap stored, String actor, String reason)
+            ValueMap stored, String user, String reason)
             throws JsonProcessingException, org.apache.sling.api.resource.PersistenceException {
         Map<String, Object> payload = parsePayload(stored.get(KEY_PAYLOAD, String.class));
         List<String> cleared = clearSensitiveFields(payload);
         payload.put(KEY_REDACTED_AT, Instant.now().toString());
-        payload.put("redactedBy", actor == null ? UNKNOWN : actor);
+        payload.put("redactedBy", user == null ? UNKNOWN : user);
         ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
         if (values == null) {
             throw ApiException.unavailable("The quarantine record cannot be modified.");
@@ -1038,7 +1038,7 @@ public class QuarantineServiceImpl implements QuarantineService {
         // payload must update it in the same commit or size estimates stay permanently inflated.
         values.put(KEY_BYTES, (long) rewritten.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
         values.put(KEY_REDACTED_AT, java.util.Date.from(Instant.now()));
-        values.put("redactedBy", actor == null ? UNKNOWN : actor);
+        values.put("redactedBy", user == null ? UNKNOWN : user);
         values.put("redactionReason", reason == null ? "" : reason);
         values.put("redactedFields", cleared.toArray(new String[0]));
         resolver.commit();

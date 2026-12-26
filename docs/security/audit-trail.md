@@ -36,14 +36,14 @@ if the write fails after its `INTENT` (a service refusal or an unexpected error)
 the row with an `ERROR` outcome carrying `metadata.errorCode` instead of leaving a dangling `INTENT`;
 a job-level or redrive refusal can record only its outcome row, and post-`INTENT` failures in
 `JobControlServiceImpl` write an `ERROR` row without `metadata.errorCode`. List and detail reads are
-recorded only when `auditReadOperations` is on (default off); quarantine reads (`QUARANTINE_READ`)
-are always audited, and job/audit/queue CSV exports (`EXPORT`) are always audited (`auditExports` is
-fixed on in this build). An `AuditEvent` carries:
+recorded only when `auditReadOperations` is on (default off); quarantine reads are not audited, and
+job/audit/queue CSV exports (`EXPORT`) are always audited (`auditExports` is fixed on in this build).
+An `AuditEvent` carries:
 
 | Field | Notes |
 | --- | --- |
 | `action` | The core action: `STOP`, `RETRY`, `REQUEUE`, `REMOVE`, `ELEVATION`, `PURGE`, `RELAY`, `VIEW_SAVE`, `VIEW_DELETE` … |
-| `actor`, `role` | Request identity from the caller's resolver (`actor` becomes `<impersonator> as <effectiveUser>` when a named impersonator claim is present); background rows use `retention-task` or `system` |
+| `user`, `role` | Request identity from the caller's resolver (`user` becomes `<impersonator> as <effectiveUser>` when a named impersonator claim is present); background rows use `retention-task` or `system` |
 | `authenticatedAs`, `effectiveUser` | Credential identity and resolver identity; equal for an ordinary request, different when a named impersonator claim is present |
 | `jobId`, `topic` | Null for non-job actions |
 | `outcome`, `message` | Outcome code and human-readable text: `INTENT`, `OK`, `FORBIDDEN`, `ERROR`, `REFUSED`, `PARTIAL`, `EXPIRED`, or an action result such as `STOPPED` / `REQUEUED`. Job-action policy refusals also carry the reason in `metadata.policyReason` |
@@ -85,8 +85,8 @@ Append-only, one child node per record:
 `io.github.rohithv16.aem.jobmanager.audit.sink` logger. Keep that logger at `INFO` or lower:
 when `INFO` is disabled, `accept()` returns false and increments `failed` rather than silently
 acknowledging a dropped line, so a sink-only deployment (`jcr` omitted) fails closed instead of
-reporting success with no durable evidence. In NDJSON, `schemaVersion` (`1`), `requestId` and
-`tier` are top-level, while `authenticatedAs` and `effectiveUser` live inside `metadata`. The
+reporting success with no durable evidence. In NDJSON, `schemaVersion` (`2`; schema `1` used
+`actor` for the same field) is top-level alongside `requestId`, `tier` and `user`, while `authenticatedAs` and `effectiveUser` live inside `metadata`. The
 platform's log forwarder ships those lines to Splunk, Datadog, Sentinel or CloudWatch; this bundle
 makes no outbound call for auditing.
 Enable the sink by adding `logger` to `auditSinks` (default `["jcr"]`):
@@ -145,7 +145,7 @@ repoinit; remove them manually if desired (see [operations.md](../operations/ope
 
 ## Querying
 
-- `GET …/api/audit.model.json?from=&to=&action=&actor=&jobId=&outcome=&requestId=&limit=` (defaults
+- `GET …/api/audit.model.json?from=&to=&action=&user=&jobId=&outcome=&requestId=&limit=` (defaults
   to the last 7 days; `start` is clamped to 90 days back from `end` inclusive, so a request can
   cover up to 91 day buckets)
 - `GET …/api/audit.csv` for the CSV export (bounded by `maxExportRows`; header includes
@@ -155,7 +155,7 @@ repoinit; remove them manually if desired (see [operations.md](../operations/ope
 
 `lastActivity(userIds, maxDays)` clamps `maxDays` to 1–90 and reads at most that many day buckets,
 newest first, answering "when did this user last touch the console" without scanning the whole
-tree. A row counts for its `actor` (including the impersonator prefix), `authenticatedAs` and
+tree. A row counts for its `user` (including the impersonator prefix), `authenticatedAs` and
 `effectiveUser`, so both principals of an impersonated row are attributed.
 
 ## Failure semantics

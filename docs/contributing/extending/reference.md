@@ -63,9 +63,9 @@ Map<String, Object> payload = ApiSupport.readPayload(request);
    `writeError(response, exception)`; catch `Exception` → `handle(response, exception)`, which logs
    and emits `500 INTERNAL_ERROR`.
 
-Reads use the same gate minus steps 2, 3 and 4. A read that returns another user's data is still an
-audited disclosure: `QuarantineServlet.doGet` writes `QUARANTINE_READ` before answering and fails
-closed with `503 AUDIT_UNAVAILABLE` if the write returns `false`.
+Reads use the same gate minus steps 2, 3, 4 and audit. By default they do not write audit rows:
+job list/detail reads write `LIST`/`VIEW` only when `auditReadOperations` is enabled, while
+quarantine list/record reads are administrator-only and never audited.
 
 ## The error envelope and the cache header
 

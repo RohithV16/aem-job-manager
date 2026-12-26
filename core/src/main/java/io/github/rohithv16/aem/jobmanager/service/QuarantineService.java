@@ -54,21 +54,21 @@ public interface QuarantineService {
      *                                                              with redacted or omitted properties is
      *                                                              refused in the returned response
      */
-    JobDtos.RedriveResponse redrive(String id, String actor);
+    JobDtos.RedriveResponse redrive(String id, String user);
 
     /**
      * Like {@link #redrive(String, String)}, with an optional caller-supplied idempotency key.
      * Implementations that do not support keys keep the two-argument behaviour.
      */
-    default JobDtos.RedriveResponse redrive(String id, String actor, String requestId) {
-        return redrive(id, actor);
+    default JobDtos.RedriveResponse redrive(String id, String user, String requestId) {
+        return redrive(id, user);
     }
 
     /**
      * Blanks the free text of one quarantine record and returns what changed plus the
      * irreversibility caveat (versioning / backups). The stored copy is overwritten in place.
      */
-    JobDtos.RedactionResult redact(String id, String actor, String reason);
+    JobDtos.RedactionResult redact(String id, String user, String reason);
 
     /** Total bytes currently stored, for the ceiling warning. */
     long sizeBytes();

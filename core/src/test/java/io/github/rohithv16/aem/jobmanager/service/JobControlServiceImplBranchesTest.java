@@ -256,7 +256,7 @@ class JobControlServiceImplBranchesTest {
     }
 
     @Test
-    void aRequestFingerprintIsBoundToTheActorAndTopicScope() {
+    void aRequestFingerprintIsBoundToTheUserAndTopicScope() {
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         Job retried = job("job-2", Job.JobState.QUEUED);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
@@ -273,7 +273,7 @@ class JobControlServiceImplBranchesTest {
                 new JobControlService.AuditContext("bob", "admin", "127.0.0.1", "junit",
                         "corr-1", UUID, java.util.Map.of()));
         String bobAdmin = store.lastFingerprint;
-        assertNotEquals(aliceAdmin, bobAdmin, "a different actor must not replay the same requestId");
+        assertNotEquals(aliceAdmin, bobAdmin, "a different user must not replay the same requestId");
 
         service.execute(request("RETRY", List.of(JOB_ID), "a reason", UUID), payments,
                 new JobControlService.AuditContext("alice", "operator", "127.0.0.1", "junit",
@@ -656,7 +656,7 @@ class JobControlServiceImplBranchesTest {
         }
 
         @Override
-        public boolean claim(String requestId, String fingerprint, String action, String actor,
+        public boolean claim(String requestId, String fingerprint, String action, String user,
                              int jobCount) {
             if (claimFails) {
                 throw new IllegalStateException("store down");

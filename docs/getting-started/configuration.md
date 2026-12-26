@@ -127,7 +127,7 @@ Retention and the nightly task are in [operations.md](../operations/operations.m
 There is no OSGi key. A request carrying the `sling.sudo` cookie (or an `x-ims-impersonator` header
 naming a different principal) is treated as an impersonated session and is always read-only: reads
 succeed, writes answer `403 IMPERSONATED_WRITE_BLOCKED`. Impersonation is always recorded: when the
-header names the impersonator, audit rows carry `authenticatedAs`, `effectiveUser` and `actor`
+header names the impersonator, audit rows carry `authenticatedAs`, `effectiveUser` and `user`
 `<impersonator> as <effectiveUser>`; when only `sling.sudo` is set, metadata marks
 `impersonating: "true"` while `authenticatedAs` equals `effectiveUser`.
 
@@ -141,7 +141,7 @@ header names the impersonator, audit rows carry `authenticatedAs`, `effectiveUse
 | `relayTeamsWebhookUrl` | `String` | `""` | Teams Workflows (Power Automate) URL; a valid, public HTTPS URL enables Teams. Supports `$[secret:NAME]`. |
 | `relayConsoleUrl` | `String` | `""` | Absolute console URL used in the notification "Open:" line; when notifications are enabled and this is empty the link is omitted and readiness reports a `WARN` (readiness only checks blankness, not URL validity). |
 | `relayNotifyFailures` | `Boolean` | `true` | Immediate failure notifications: background job failures (from quarantine capture) and failed action batches. Failure emails attach a redacted `.txt` log (up to 256 KB); Slack, Teams and the email body also include a fixed 10-line redacted excerpt. |
-| `relayNotifyOperations` | `Boolean` | `true` | Immediate write-operation notifications (actions, job trigger, elevation grant/revoke, redrive, redact) including actor user id, role, state and job details. |
+| `relayNotifyOperations` | `Boolean` | `true` | Immediate write-operation notifications (actions, job trigger, elevation grant/revoke, redrive, redact) including user id, role, state and job details. |
 | `relayNotifySuccesses` | `Boolean` | `false` | Enables the batched cron digest of newly succeeded jobs. |
 | `relaySuccessCron` | `String` | `""` | Quartz/Sling 6 or 7 field cron for the success digest (instance timezone). Empty means the digest is not scheduled; it is only scheduled when `relayEnabled` and `relayNotifySuccesses` are on and this cron is present and valid. With the digest enabled, a blank or invalid expression fails closed and readiness reports `FAIL`. |
 

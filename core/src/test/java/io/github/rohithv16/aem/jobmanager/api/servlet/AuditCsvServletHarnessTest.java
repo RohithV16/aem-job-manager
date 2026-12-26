@@ -75,7 +75,7 @@ class AuditCsvServletHarnessTest {
         assertEquals("false", response.getHeader("X-Audit-Truncated"));
         assertEquals("0", response.getHeader("X-Audit-Total-Records"));
         assertEquals("0", response.getHeader("X-Audit-Returned-Records"));
-        assertEquals("created,action,actor,role,jobId,topic,outcome,message,remoteIp,"
+        assertEquals("created,action,user,role,jobId,topic,outcome,message,remoteIp,"
                         + "durationMs,environment,authenticatedAs,effectiveUser,requestId,userAgent\n",
                 response.getOutputAsString());
         assertTrue(response.getHeader("Cache-Control").contains("no-store"),

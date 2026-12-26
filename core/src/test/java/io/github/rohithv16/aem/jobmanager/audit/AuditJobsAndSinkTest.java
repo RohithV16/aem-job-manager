@@ -207,7 +207,7 @@ class AuditJobsAndSinkTest {
         assertEquals("INTENT", captor.getAllValues().get(0).outcome());
         AuditEvent event = captor.getAllValues().get(1);
         assertEquals("PURGE", event.action());
-        assertEquals("retention-task", event.actor());
+        assertEquals("retention-task", event.user());
         assertEquals("PARTIAL", event.outcome());
         assertEquals("90", event.metadata().get("days"));
         assertEquals("2", event.metadata().get("buckets"));
@@ -363,8 +363,8 @@ class AuditJobsAndSinkTest {
                 .filter(event -> "ELEVATION".equals(event.action())).toList();
         assertEquals(2, expired.size());
         assertEquals("EXPIRED", expired.get(0).outcome());
-        assertEquals("alice", expired.get(0).actor());
-        assertEquals("bob", expired.get(1).actor());
+        assertEquals("alice", expired.get(0).user());
+        assertEquals("bob", expired.get(1).user());
         assertTrue(expired.get(0).message().contains("lapsed at"), expired.get(0).message());
         verify(elevation).clearLapsed(alice);
         verify(elevation).clearLapsed(bob);
@@ -418,10 +418,10 @@ class AuditJobsAndSinkTest {
         when(audit.append(any())).thenAnswer(invocation -> {
             AuditEvent event = invocation.getArgument(0);
             if ("ELEVATION".equals(event.action())) {
-                if ("alice".equals(event.actor())) {
+                if ("alice".equals(event.user())) {
                     throw new IllegalStateException("audit store down");
                 }
-                if ("bob".equals(event.actor())) {
+                if ("bob".equals(event.user())) {
                     return false;
                 }
             }

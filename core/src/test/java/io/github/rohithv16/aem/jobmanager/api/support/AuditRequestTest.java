@@ -102,7 +102,7 @@ class AuditRequestTest {
                 "Prod EU");
 
         String[] lines = body.toString().split("\n");
-        assertEquals("created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,"
+        assertEquals("created,action,user,role,jobId,topic,outcome,message,remoteIp,durationMs,"
                 + "environment,authenticatedAs,effectiveUser,requestId,userAgent", lines[0]);
         assertTrue(lines[1].startsWith("1000,STOP,admin,admin,job-1"), lines[1]);
         assertTrue(lines[1].contains(",unconfigured-legacy,admin,admin,,"), lines[1]);
@@ -114,7 +114,7 @@ class AuditRequestTest {
         SlingHttpServletResponse response = mock(SlingHttpServletResponse.class);
         StringWriter body = new StringWriter();
         when(response.getWriter()).thenReturn(new PrintWriter(body));
-        JobDtos.AuditRecord record = new JobDtos.AuditRecord("r1", 1000L, "STOP", "actor", "admin",
+        JobDtos.AuditRecord record = new JobDtos.AuditRecord("r1", 1000L, "STOP", "user", "admin",
                 "job-1", "com/acme/x", "OK", "stopped", "127.0.0.1", "junit", 5L, Map.of(),
                 "=alice", "\rcontent-author");
 

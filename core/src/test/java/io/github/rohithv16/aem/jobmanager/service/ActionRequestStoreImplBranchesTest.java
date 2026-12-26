@@ -255,7 +255,7 @@ class ActionRequestStoreImplBranchesTest {
     }
 
     @Test
-    void aFreshClaimWritesStatusFingerprintActorAndCount() throws Exception {
+    void aFreshClaimWritesStatusFingerprintUserAndCount() throws Exception {
         Resource requests = mock(Resource.class);
         when(resolver.getResource(ActionRequestStore.BASE_PATH)).thenReturn(requests);
 
@@ -266,7 +266,7 @@ class ActionRequestStoreImplBranchesTest {
         assertEquals(ActionRequestStore.STATUS_IN_PROGRESS, written.getValue().get("status"));
         assertEquals("fp", written.getValue().get("fingerprint"));
         assertEquals("STOP", written.getValue().get("action"));
-        assertEquals("admin", written.getValue().get("actor"));
+        assertEquals("admin", written.getValue().get("user"));
         assertEquals(3L, written.getValue().get("jobCount"));
     }
 

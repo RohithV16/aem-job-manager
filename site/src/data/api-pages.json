@@ -173,7 +173,7 @@
       "methods": ["GET", "POST"],
       "paths": ["…/api/quarantine"],
       "formats": ["JSON"],
-      "summary": "Parked failures, redrive and irreversible payload redaction; reads are audited.",
+      "summary": "Parked failures, redrive and irreversible payload redaction; reads are administrator-only and not audited.",
       "relatedConfigKeys": ["quarantineRetentionDays", "quarantineMaxMegabytes", "readOnlyMode", "redactPropertyPatterns"]
     },
     {

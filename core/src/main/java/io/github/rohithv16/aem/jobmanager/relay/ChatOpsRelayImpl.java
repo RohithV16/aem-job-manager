@@ -186,11 +186,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     }
 
     @Override
-    public Delivery afterAction(String action, String actor, String role, String reason,
+    public Delivery afterAction(String action, String user, String role, String reason,
                                 JobDtos.ActionResponse response, String consoleUrl,
                                 String requestId) {
         try {
-            return enqueue(notification(action, actor, role, reason, response, consoleUrl, requestId));
+            return enqueue(notification(action, user, role, reason, response, consoleUrl, requestId));
         } catch (RuntimeException exception) {
             return failure("The notification could not be built.", exception);
         }
@@ -200,12 +200,12 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     public Delivery afterOperation(OperationParameters parameters) {
         java.util.Objects.requireNonNull(parameters, "parameters");
         try {
-            String actor = parameters.actor();
+            String user = parameters.user();
             String role = parameters.role();
             String requestId = parameters.requestId();
             Map<String, String> details = new LinkedHashMap<>();
-            if (actor != null && !actor.isBlank()) {
-                details.put("User id", actor);
+            if (user != null && !user.isBlank()) {
+                details.put("User id", user);
             }
             if (role != null && !role.isBlank()) {
                 details.put("Role", role);
@@ -213,7 +213,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             if (requestId != null && !requestId.isBlank()) {
                 details.put("Request id", requestId);
             }
-            return enqueue(new Notification(parameters.action(), actor, role, parameters.reason(),
+            return enqueue(new Notification(parameters.action(), user, role, parameters.reason(),
                     parameters.summary(), parameters.items(), parameters.consoleUrl(),
                     Category.OPERATION, details, List.of()));
         } catch (RuntimeException exception) {
@@ -287,16 +287,16 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         }
     }
 
-    private Notification notification(String action, String actor, String role, String reason,
+    private Notification notification(String action, String user, String role, String reason,
                                       JobDtos.ActionResponse response, String consoleUrl,
                                       String requestId) {
         List<Item> items = actionItems(response);
-        Map<String, String> details = actionDetails(actor, role, requestId, response);
+        Map<String, String> details = actionDetails(user, role, requestId, response);
         String summary = actionSummary(response);
         Category category = actionCategory(response);
-        List<LogAttachment> attachments = actionAttachments(action, actor, role, reason, requestId,
+        List<LogAttachment> attachments = actionAttachments(action, user, role, reason, requestId,
                 summary, response);
-        return new Notification(action, actor, role, reason, summary, items, consoleUrl,
+        return new Notification(action, user, role, reason, summary, items, consoleUrl,
                 category, details, attachments);
     }
 
@@ -312,11 +312,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         return items;
     }
 
-    private static Map<String, String> actionDetails(String actor, String role, String requestId,
+    private static Map<String, String> actionDetails(String user, String role, String requestId,
                                                      JobDtos.ActionResponse response) {
         Map<String, String> details = new LinkedHashMap<>();
-        if (actor != null && !actor.isBlank()) {
-            details.put("User id", actor);
+        if (user != null && !user.isBlank()) {
+            details.put("User id", user);
         }
         if (role != null && !role.isBlank()) {
             details.put("Role", role);
@@ -373,12 +373,12 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
                 && response.summary().failed() > 0 ? Category.FAILURE : Category.OPERATION;
     }
 
-    private List<LogAttachment> actionAttachments(String action, String actor, String role, String reason,
+    private List<LogAttachment> actionAttachments(String action, String user, String role, String reason,
                                                    String requestId, String summary,
                                                    JobDtos.ActionResponse response) {
         if (actionCategory(response) == Category.FAILURE) {
             return List.of(new LogAttachment(actionFailureFileName(response),
-                    actionFailureLog(action, actor, role, reason, requestId, summary, response)));
+                    actionFailureLog(action, user, role, reason, requestId, summary, response)));
         }
         return List.of();
     }
@@ -395,21 +395,21 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     }
 
     /** Builds the redacted `.txt` evidence for a failed action batch (no quarantine snapshot). */
-    private String actionFailureLog(String action, String actor, String role, String reason,
+    private String actionFailureLog(String action, String user, String role, String reason,
                                     String requestId, String summary,
                                     JobDtos.ActionResponse response) {
         StringBuilder log = new StringBuilder();
-        appendActionFailureHeader(log, action, actor, role, reason, requestId, summary);
+        appendActionFailureHeader(log, action, user, role, reason, requestId, summary);
         appendActionOutcomes(log, response);
         return truncate(redact(log.toString()), MAX_ATTACHMENT_BYTES);
     }
 
-    private void appendActionFailureHeader(StringBuilder log, String action, String actor, String role,
+    private void appendActionFailureHeader(StringBuilder log, String action, String user, String role,
                                            String reason, String requestId, String summary) {
         log.append("AEM Job Manager - failure log\n");
         log.append("Generated: ").append(Instant.now()).append('\n');
         log.append("Action: ").append(redact(action)).append('\n');
-        log.append("Actor: ").append(redact(actor));
+        log.append("User: ").append(redact(user));
         if (role != null && !role.isBlank()) {
             log.append(" (").append(redact(role)).append(')');
         }
@@ -620,7 +620,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     private void appendTextContext(StringBuilder text, Notification notification) {
         text.append("Action: ").append(redact(notification.action())).append('\n');
-        text.append("Actor: ").append(redact(notification.actor()));
+        text.append("User: ").append(redact(notification.user()));
         if (notification.role() != null && !notification.role().isBlank()) {
             text.append(" (").append(redact(notification.role())).append(')');
         }
@@ -946,7 +946,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         }
         String prefix = notification.category() == Category.FAILURE ? "FAILURE " : "";
         return "[AEM Job Manager] " + prefix + redact(notification.action())
-                + " by " + redact(notification.actor());
+                + " by " + redact(notification.user());
     }
 
     private void increment(String transport) {
@@ -1461,7 +1461,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             metadata.put("action", notification.action() == null ? "" : notification.action());
             metadata.put("category", notification.category() == null ? "" : notification.category().name());
             metadata.put("transport", transport);
-            audit.append(new AuditEvent("RELAY", notification.actor(), notification.role(), null, null,
+            audit.append(new AuditEvent("RELAY", notification.user(), notification.role(), null, null,
                     code, detail, null, null, 0, metadata, created));
         } catch (RuntimeException exception) {
             LOG.debug("Unable to audit relay outcome", exception);

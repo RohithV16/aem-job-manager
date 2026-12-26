@@ -59,7 +59,7 @@ something is a vulnerability.
   and the read user is denied every write.
 - **Impersonation is recorded, not hidden.** AEM's IMS handler may forward an impersonator claim
   (`x-ims-impersonator`); every audit row then records `authenticatedAs`, `effectiveUser` and an
-  `actor` of `<impersonator> as <effectiveUser>`. A present `sling.sudo` cookie (or the
+  `user` of `<impersonator> as <effectiveUser>`. A present `sling.sudo` cookie (or the
   impersonator header) always makes the session read-only — there is no OSGi override.
 - **Elevation is time-boxed and attributed.** An administrator can lift `readOnlyMode` with
   `POST …/api/elevation` for a bounded window (minimum 5 minutes, ceiling fixed at 120 minutes in

@@ -167,7 +167,7 @@ class ElevationServiceImplTest {
     void aLegacySingleRecordAtTheStorePathIsNotAGrant() {
         // Before this phase the grant was the store node itself. It carries no userId, so it must
         // not elevate anyone after the upgrade: the failure direction is closed.
-        node(STORE, Map.of("actor", "admin", "expiresAt", Date.from(Instant.now().plusSeconds(600))));
+        node(STORE, Map.of("user", "admin", "expiresAt", Date.from(Instant.now().plusSeconds(600))));
 
         assertNull(service.active("admin"));
     }

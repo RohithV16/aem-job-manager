@@ -42,10 +42,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * The Parked tab's one endpoint. Reads are a disclosure of a job's properties and the redrive POST
- * creates a new job, so both halves are asserted through the real servlet dispatch: the id pattern,
- * the read-only tier gate, the CSRF token, the role and requeue pair, the OOTB switch and the
- * redaction path all answer a status and a code the browser keys on.
+ * The Parked tab's one endpoint. Reads return a quarantined job's properties to an administrator
+ * without writing audit rows; the redrive POST creates a new job, so both halves are asserted
+ * through the real servlet dispatch: the id pattern, the read-only tier gate, the CSRF token, the
+ * role and requeue pair, the OOTB switch and the redaction path all answer a status and a code
+ * the browser keys on.
  */
 @ExtendWith(AemContextExtension.class)
 class QuarantineServletAemContextTest {
@@ -106,6 +107,7 @@ class QuarantineServletAemContextTest {
         assertEquals(1, ((List<?>) body.get("records")).size());
         assertTrue(response.getHeader("Cache-Control").contains("no-store"),
                 "a quarantined payload must never be cached");
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -133,17 +135,24 @@ class QuarantineServletAemContextTest {
     }
 
     @Test
-    void oneRecordIsReadByItsIdAndTheReadIsAuditedAsADisclosure() throws Exception {
+    void oneRecordIsReadByItsIdWithoutAuditingTheRead() throws Exception {
         MockSlingHttpServletResponse response = get(Map.of("id", VALID_ID));
 
         assertEquals(200, response.getStatus());
         assertEquals("0123456789ab/job-1", body(response).get("id"));
-        org.mockito.ArgumentCaptor<io.github.rohithv16.aem.jobmanager.audit.AuditEvent> event =
-                org.mockito.ArgumentCaptor.forClass(io.github.rohithv16.aem.jobmanager.audit.AuditEvent.class);
-        verify(console).audit(event.capture());
-        assertEquals("QUARANTINE_READ", event.getValue().action());
-        assertEquals("job-1", event.getValue().jobId());
-        assertEquals(VALID_ID, event.getValue().metadata().get("quarantineId"));
+        verify(console, never()).audit(any());
+    }
+
+    @Test
+    void parkedListAndRecordReadsSucceedWhenTheAuditStoreWouldRefuseAWrite() throws Exception {
+        when(console.audit(any())).thenReturn(false);
+
+        MockSlingHttpServletResponse list = get(Map.of());
+        MockSlingHttpServletResponse one = get(Map.of("id", VALID_ID));
+
+        assertEquals(200, list.getStatus());
+        assertEquals(200, one.getStatus());
+        verify(console, never()).audit(any());
     }
 
     @Test

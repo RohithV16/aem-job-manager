@@ -446,7 +446,7 @@ const auditRecords: AuditRecord[] = [
     id: 'audit-1',
     created: now - 4 * 60_000,
     action: 'STOP',
-    actor: 'admin',
+    user: 'admin',
     role: 'admin',
     jobId: jobs[0].id,
     topic: jobs[0].topic,
@@ -460,7 +460,7 @@ const auditRecords: AuditRecord[] = [
     id: 'audit-2',
     created: now - 18 * 60_000,
     action: 'RETRY',
-    actor: 'operator',
+    user: 'operator',
     role: 'operator',
     jobId: jobs[3].id,
     topic: jobs[3].topic,
@@ -474,7 +474,7 @@ const auditRecords: AuditRecord[] = [
     id: 'audit-3',
     created: now - 60 * 60_000,
     action: 'VIEW',
-    actor: 'viewer',
+    user: 'viewer',
     role: 'viewer',
     jobId: jobs[4].id,
     topic: jobs[4].topic,
@@ -490,7 +490,7 @@ export async function mockAudit(params: AuditParams): Promise<AuditPage> {
   let records = auditRecords;
   if (params.action) records = records.filter((record) => record.action === params.action);
   if (params.outcome) records = records.filter((record) => record.outcome === params.outcome);
-  if (params.actor) records = records.filter((record) => record.actor.includes(params.actor!));
+  if (params.user) records = records.filter((record) => record.user.includes(params.user!));
   if (params.jobId) records = records.filter((record) => record.jobId === params.jobId);
   if (params.requestId) records = records.filter((record) => record.metadata.requestId === params.requestId);
   return { records: records.slice(0, params.limit ?? 500), total: records.length, truncated: false };

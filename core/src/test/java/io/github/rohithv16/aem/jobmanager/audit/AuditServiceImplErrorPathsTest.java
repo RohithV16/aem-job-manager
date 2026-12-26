@@ -251,7 +251,7 @@ class AuditServiceImplErrorPathsTest {
         context.create().resource(today, "jcr:primaryType", "sling:Folder");
         context.create().resource(today + "/garbage-name",
                 "jcr:primaryType", "nt:unstructured", "action", "STOP", "metadata", "{not json",
-                "actor", "admin");
+                "user", "admin");
 
         JobDtos.AuditPage page = service.query(null);
 

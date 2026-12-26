@@ -44,7 +44,7 @@ public final class AuditRequest {
                 date(request, "from", AuditDates.today().minusDays(6)),
                 date(request, "to", AuditDates.today()),
                 ApiSupport.param(request, "action", null),
-                ApiSupport.param(request, "actor", null),
+                ApiSupport.param(request, "user", null),
                 ApiSupport.param(request, "jobId", null),
                 ApiSupport.param(request, "outcome", null),
                 ApiSupport.param(request, "requestId", null),
@@ -74,7 +74,7 @@ public final class AuditRequest {
         response.setHeader("Content-Disposition", "attachment; filename=\"aem-job-manager-audit-"
                 + fileStamp(stamp) + "-" + AuditDates.today() + ".csv\"");
         java.io.PrintWriter writer = response.getWriter();
-        writer.write("created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,"
+        writer.write("created,action,user,role,jobId,topic,outcome,message,remoteIp,durationMs,"
                 + "environment,authenticatedAs,effectiveUser,requestId,userAgent\n");
         writer.flush();
         StringBuilder batch = new StringBuilder(CSV_BATCH_ROWS * 256);
@@ -86,7 +86,7 @@ public final class AuditRequest {
                     : auditRecord.metadata().get("requestId");
             batch.append(auditRecord.created()).append(',')
                     .append(escape(auditRecord.action())).append(',')
-                    .append(escape(auditRecord.actor())).append(',')
+                    .append(escape(auditRecord.user())).append(',')
                     .append(escape(auditRecord.role())).append(',')
                     .append(escape(auditRecord.jobId())).append(',')
                     .append(escape(auditRecord.topic())).append(',')

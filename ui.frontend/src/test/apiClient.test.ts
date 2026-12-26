@@ -102,19 +102,19 @@ describe('query serialisation', () => {
   it('drops empty audit filters and keeps a numeric limit', async () => {
     fetchMock.mockResolvedValueOnce(json({ records: [], total: 0, truncated: false }));
     const api = await loadClient();
-    await api.fetchAudit({ from: '2026-12-01', action: 'STOP', actor: '', outcome: undefined, limit: 5 });
+    await api.fetchAudit({ from: '2026-12-01', action: 'STOP', user: '', outcome: undefined, limit: 5 });
     const params = new URLSearchParams(callUrl(0).split('?')[1]);
     expect(params.get('from')).toBe('2026-12-01');
     expect(params.get('action')).toBe('STOP');
     expect(params.get('limit')).toBe('5');
-    expect(params.has('actor')).toBe(false);
+    expect(params.has('user')).toBe(false);
     expect(params.has('outcome')).toBe(false);
   });
 
   it('builds the CSV export URL from the same filters', async () => {
     const api = await loadClient();
-    const url = api.auditCsvUrl({ action: 'REMOVE', actor: 'admin' });
-    expect(url).toBe(`${api.resolveApiBase()}/audit.csv?action=REMOVE&actor=admin`);
+    const url = api.auditCsvUrl({ action: 'REMOVE', user: 'admin' });
+    expect(url).toBe(`${api.resolveApiBase()}/audit.csv?action=REMOVE&user=admin`);
   });
 });
 

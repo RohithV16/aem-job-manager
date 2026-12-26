@@ -442,7 +442,7 @@ def audit():
         y += h + 22
         return cid
 
-    event = step("AuditEvent\naction · actor · role · job · outcome · metadata", INGRESS, 58)
+    event = step("AuditEvent\naction · user · role · job · outcome · metadata", INGRESS, 58)
     record = step("record(event)\nINTENT before the write, outcome after it", BOX, 56)
     append = step("Append one child node\n/var/aem-job-manager/audit/[yyyy]/[MM]/[dd]/[ts]-[uuid]",
                   STORE, 64)

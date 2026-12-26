@@ -256,7 +256,7 @@ test.describe('mock keyboard entry points and preferences', () => {
 });
 
 test.describe('mock audit filters', () => {
-  test('action, outcome and actor filters narrow the records; Export CSV points at audit.csv', async ({ page }) => {
+  test('action, outcome and user filters narrow the records; Export CSV points at audit.csv', async ({ page }) => {
     await openMockConsole(page);
     await openTab(page, 'Audit');
     const rows = page.locator('.ajm-table--audit tbody tr');

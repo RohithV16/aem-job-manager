@@ -78,7 +78,7 @@ def update_release_docs(
     text = changelog.read_text()
     heading = f"## {version} — {today}"
     unreleased = re.search(
-        r"(^## Unreleased\s*$)(.*?)(?=^## |\Z)",
+        r"(^## Unreleased\s*$)(.*?)(?=(?:^## )|\Z)",
         text,
         flags=re.MULTILINE | re.DOTALL,
 )

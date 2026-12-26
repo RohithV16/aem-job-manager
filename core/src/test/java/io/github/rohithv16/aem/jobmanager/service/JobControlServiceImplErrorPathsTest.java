@@ -319,12 +319,12 @@ class JobControlServiceImplErrorPathsTest {
         assertEquals(2, events.size(), "one INTENT row and one outcome row");
         for (AuditEvent event : events) {
             assertEquals("17", event.metadata().get("elevation"));
-            assertEquals("incident-bot", event.metadata().get("elevationActor"));
+            assertEquals("incident-bot", event.metadata().get("elevationUser"));
         }
     }
 
     @Test
-    void aGrantWithoutAnIdOrActorStampsNothingRatherThanBlanks() throws Exception {
+    void aGrantWithoutAnIdOrUserStampsNothingRatherThanBlanks() throws Exception {
         ElevationService elevation = mock(ElevationService.class);
         when(elevation.active(any())).thenReturn(new ElevationService.State("  ", " ", "incident",
                 "INC-1", Instant.now(), Instant.now().plusSeconds(60)));
@@ -338,7 +338,7 @@ class JobControlServiceImplErrorPathsTest {
 
         for (AuditEvent event : events) {
             assertFalse(event.metadata().containsKey("elevation"));
-            assertFalse(event.metadata().containsKey("elevationActor"));
+            assertFalse(event.metadata().containsKey("elevationUser"));
         }
     }
 
@@ -356,7 +356,7 @@ class JobControlServiceImplErrorPathsTest {
 
         for (AuditEvent event : events) {
             assertFalse(event.metadata().containsKey("elevation"));
-            assertFalse(event.metadata().containsKey("elevationActor"));
+            assertFalse(event.metadata().containsKey("elevationUser"));
         }
     }
 
@@ -457,7 +457,7 @@ class JobControlServiceImplErrorPathsTest {
         }
 
         @Override
-        public boolean claim(String requestId, String fingerprint, String action, String actor,
+        public boolean claim(String requestId, String fingerprint, String action, String user,
                              int jobCount) {
             return true;
         }

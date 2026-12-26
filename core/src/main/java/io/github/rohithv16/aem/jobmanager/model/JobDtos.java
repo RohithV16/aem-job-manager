@@ -186,7 +186,7 @@ public final class JobDtos {
      * @param effectiveUser   the repository user the resolver ran as (the identity whose
      *                        permissions applied).
      */
-    public record AuditRecord(String id, long created, String action, String actor, String role,
+    public record AuditRecord(String id, long created, String action, String user, String role,
                               String jobId, String topic, String outcome, String message,
                               String remoteIp, String userAgent, long durationMs,
                               Map<String, String> metadata,
@@ -315,7 +315,7 @@ public final class JobDtos {
     }
 
     /** What a redaction changed, and what it could not reach. */
-    public record RedactionResult(String id, String actor, String reason,
+    public record RedactionResult(String id, String user, String reason,
                                   List<String> clearedFields, boolean alreadyRedacted,
                                   boolean versioned, String versioningDetail,
                                   String irreversibilityCaveat, String redactedAt) {

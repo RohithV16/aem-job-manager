@@ -928,7 +928,7 @@ describe('the topbar chrome', () => {
     );
     const banner = document.querySelector('[data-impersonating="true"]');
     expect(banner).toHaveTextContent(/content-author/);
-    // The actor notation is "<impersonator> as <effectiveUser>", not the other way round.
+    // The user notation is "<impersonator> as <effectiveUser>", not the other way round.
     expect(banner).toHaveTextContent('alice@example.com impersonating content-author');
     expect(banner).not.toHaveTextContent(/Impersonating content-author as/);
   });
@@ -1203,7 +1203,7 @@ describe('the refinements wired through the shell', () => {
   it('opens a job from an audit row link, and applies a topbar view from another tab', async () => {
     vi.mocked(fetchAudit).mockResolvedValue({
       records: [{
-        id: 'audit-1', created: Date.now() - 60_000, action: 'STOP', actor: 'admin', role: 'admin',
+        id: 'audit-1', created: Date.now() - 60_000, action: 'STOP', user: 'admin', role: 'admin',
         jobId: 'job-1', topic: 'com/acme/payments/import', outcome: 'STOPPED', message: 'Stopped.',
         durationMs: 12, metadata: { requestId: 'req-1' },
       }],

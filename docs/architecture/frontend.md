@@ -217,7 +217,7 @@ columns move buttons.
   column or container changes — calling `measure()` alone reset rows to the 56 px estimate and
   made card rows overlap.
 - **Secondary tables:** below 1020 px the audit trail hides its header and lays each record out as
-  a three-line grid (time/action/outcome/duration, actor/job/request, message); at 620 px it stacks
+  a three-line grid (time/action/outcome/duration, user/job/request, message); at 620 px it stacks
   into two columns. Parked compresses its four `minmax` tracks on tablets and becomes cards at
   620 px.
 - **Other surfaces:** About stacks at 820 px, the rail auto-collapses at 900 px, and the job dialog

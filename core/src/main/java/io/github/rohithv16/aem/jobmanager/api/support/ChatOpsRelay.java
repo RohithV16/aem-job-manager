@@ -49,7 +49,7 @@ public interface ChatOpsRelay {
     enum Category {
         /** Background job failures and failed action batches; immediate, `.txt` log attachment on email. */
         FAILURE,
-        /** Operator write operations; immediate, includes actor user id and job details. */
+        /** Operator write operations; immediate, includes user id and job details. */
         OPERATION,
         /** Scheduled cron digest of newly succeeded jobs; one capped notification per run. */
         SUCCESS
@@ -67,7 +67,7 @@ public interface ChatOpsRelay {
      * A transport-neutral write summary.
      *
      * @param action      the core action name (STOP, RETRY, ELEVATION, JOB_FAILED, ...)
-     * @param actor       the authenticated principal, or "system" for background events
+     * @param user       the authenticated principal, or "system" for background events
      * @param role        the resolved console role
      * @param reason      the operator reason (redacted before it leaves the instance)
      * @param summary     a one-line result (redacted)
@@ -77,7 +77,7 @@ public interface ChatOpsRelay {
      * @param details     extra redacted key/value details (user id, request id, state, topic ...)
      * @param attachments redacted `.txt` attachments for email (chat gets an inline excerpt)
      */
-    record Notification(String action, String actor, String role, String reason, String summary,
+    record Notification(String action, String user, String role, String reason, String summary,
                         List<Item> items, String consoleUrl, Category category,
                         Map<String, String> details, List<LogAttachment> attachments) {
 
@@ -96,7 +96,7 @@ public interface ChatOpsRelay {
     /**
      * Posts a summary of an applied action batch. Must never throw.
      */
-    Delivery afterAction(String action, String actor, String role, String reason,
+    Delivery afterAction(String action, String user, String role, String reason,
                          JobDtos.ActionResponse response, String consoleUrl, String requestId);
 
     /**
@@ -108,7 +108,7 @@ public interface ChatOpsRelay {
     /**
      * Parameters for an operation summary that includes its request correlation id.
      */
-    record OperationParameters(String action, String actor, String role, String reason,
+    record OperationParameters(String action, String user, String role, String reason,
                                String summary, List<Item> items, String consoleUrl,
                                String requestId) {
     }

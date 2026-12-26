@@ -340,13 +340,13 @@ class ApiSupportTest {
 
         verify(context).audit(captured.capture());
         assertEquals("1700000000000", captured.getValue().metadata().get("elevation"));
-        assertEquals("alice", captured.getValue().metadata().get("elevationActor"));
+        assertEquals("alice", captured.getValue().metadata().get("elevationUser"));
         assertNull(captured.getValue().metadata().get("ticket"),
                 "a grant with no ticket must not write an empty metadata value");
     }
 
     @Test
-    void aBlankElevationIdOrActorIsNotStampedSoTheColumnStaysAbsent() {
+    void aBlankElevationIdOrUserIsNotStampedSoTheColumnStaysAbsent() {
         when(elevation.active(any())).thenReturn(new ElevationService.State("  ", " ", "reason", "T-1",
                 Instant.now(), Instant.now().plusSeconds(600)));
         ArgumentCaptor<AuditEvent> captured = ArgumentCaptor.forClass(AuditEvent.class);
@@ -357,7 +357,7 @@ class ApiSupportTest {
 
         verify(context).audit(captured.capture());
         assertFalse(captured.getValue().metadata().containsKey("elevation"));
-        assertFalse(captured.getValue().metadata().containsKey("elevationActor"));
+        assertFalse(captured.getValue().metadata().containsKey("elevationUser"));
     }
 
     @Test

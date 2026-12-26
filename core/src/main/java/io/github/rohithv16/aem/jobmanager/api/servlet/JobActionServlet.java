@@ -88,7 +88,7 @@ public class JobActionServlet extends ApiServlet {
                     io.github.rohithv16.aem.jobmanager.security.Identity.resolve(request,
                             settings(context));
             JobControlService.AuditContext auditContext = new JobControlService.AuditContext(
-                    identity.actor(), capabilities.role(), remoteIp(request), userAgent(request),
+                    identity.user(), capabilities.role(), remoteIp(request), userAgent(request),
                     // The correlation id the filter already put on the response header and
                     // the access log line; without it the STOP/RETRY/... rows had no Request value.
                     RequestCorrelation.id(request),
@@ -103,7 +103,7 @@ public class JobActionServlet extends ApiServlet {
             // allowed to change the answer (it swallows its own failures), and a replayed request is
             // not a second action, so it is not a second card.
             if (relay != null && !result.replayed()) {
-                relay.afterAction(actionRequest.action(), auditContext.actor(), capabilities.role(),
+                relay.afterAction(actionRequest.action(), auditContext.user(), capabilities.role(),
                         actionRequest.reason(), result, ApiSupport.consoleUrl(context),
                         RequestCorrelation.id(request));
             }

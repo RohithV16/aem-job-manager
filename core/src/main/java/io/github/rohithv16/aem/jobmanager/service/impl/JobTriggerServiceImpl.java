@@ -130,7 +130,7 @@ public class JobTriggerServiceImpl implements JobTriggerService {
             // marker or completion write can recover it instead of creating a duplicate.
             payload.put(KEY_TRIGGER_REQUEST_ID, requestId);
             payload.put(KEY_TRIGGER_FINGERPRINT, fingerprint);
-            ClaimOutcome claim = claimTrigger(requestId, fingerprint, topic, command.actor());
+            ClaimOutcome claim = claimTrigger(requestId, fingerprint, topic, command.user());
             if (!claim.proceed()) {
                 return claim.result();
             }
@@ -180,11 +180,11 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         return payload;
     }
 
-    private ClaimOutcome claimTrigger(String requestId, String fingerprint, String topic, String actor) {
+    private ClaimOutcome claimTrigger(String requestId, String fingerprint, String topic, String user) {
         ActionRequestStore.Entry prior = requestStore.find(requestId);
         boolean claimed;
         try {
-            claimed = requestStore.claim(requestId, fingerprint, JOB_TRIGGER, actor, 1);
+            claimed = requestStore.claim(requestId, fingerprint, JOB_TRIGGER, user, 1);
         } catch (RuntimeException exception) {
             LOG.warn("Trigger request store unavailable for {}", requestId, exception);
             throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
@@ -512,11 +512,11 @@ public class JobTriggerServiceImpl implements JobTriggerService {
                             command.templateJobId() == null ? "" : command.templateJobId().trim(),
                             new TreeMap<>(params), new TreeSet<>(removeKeys),
                             command.reason() == null ? "" : command.reason(),
-                            command.actor() == null ? "" : command.actor(), scope));
+                            command.user() == null ? "" : command.user(), scope));
         } catch (Exception exception) {
             canonical = JOB_TRIGGER + "|" + topic + "|" + new TreeMap<>(params) + "|"
                     + new TreeSet<>(removeKeys) + "|" + command.reason() + "|"
-                    + command.actor() + "|" + scope;
+                    + command.user() + "|" + scope;
         }
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")

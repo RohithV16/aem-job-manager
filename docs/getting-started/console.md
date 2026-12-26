@@ -355,7 +355,7 @@ time and a result snippet, with **Refresh**.
   `requireReason` is enabled; an out-of-the-box topic still follows `allowOotbOperations`.
 - **Capture limits and retention:** snapshots cap the result message, properties, stack and log tail
   and are bounded by `quarantineRetentionDays` (default 14) and `quarantineMaxMegabytes` (default
-  64). Lists and record reads are administrator-only and both are audited as `QUARANTINE_READ`;
+  64). Lists and record reads are administrator-only and are not audited;
   detailed payload limits, redaction/redact actions and API shapes are in
   [HTTP API](../reference/api.md#get-apiquarantine-and-post-apiquarantine) and
   [Access control](../security/access-control.md#triage-and-trigger-endpoints).
@@ -373,13 +373,13 @@ Use the **System** section in the left rail to switch between **Audit**, **About
 
 - **Audit** (administrator / `canViewAudit`): the append-only trail of writes, refusals, elevation,
   read rows when read auditing is enabled, exports, redrives and the nightly retention purge, with
-  columns Time, Action, Actor, Job, Outcome, Message, Duration and Request. Filters and rows use
+  columns Time, Action, User, Job, Outcome, Message, Duration and Request. Filters and rows use
   plain-language labels for actions and outcomes (for example **List jobs**, **Stop requested**,
   **Cancelled (other)**, **Vanished**, **Expired**, **Elevation**) with matching outcome tone
   colors; the Action and Outcome selects also cover the newer emitted codes (redaction, redrive,
   trigger, saved views, attestation, relay, retention, and refusal/partial outcomes). Filter by the
   segmented quick-range presets **Today**, **Last 24 hours**, **Last 7 days**,
-  **My actions**, or exact From/To dates, Action, Outcome, Actor, Job id and Request id; choose
+  **My actions**, or exact From/To dates, Action, Outcome, User, Job id and Request id; choose
   limit 100/500/2000. **Refresh** and **Export CSV** (same filters, capped by `maxExportRows`) sit in
   the heading. There is no manual purge control: retention is enforced only by the nightly scheduled
   task against `auditRetentionDays`. Job ids open the job detail; request ids copy to the clipboard;

@@ -7,7 +7,7 @@ import java.time.LocalDate;
 /**
  * Read model for the audit view.
  */
-public record AuditQuery(LocalDate from, LocalDate to, String action, String actor,
+public record AuditQuery(LocalDate from, LocalDate to, String action, String user,
                          String jobId, String outcome, String requestId, int limit) {
 
     public static AuditQuery defaults() {
@@ -32,7 +32,7 @@ public record AuditQuery(LocalDate from, LocalDate to, String action, String act
             start = end.minusDays(90);
         }
         int bounded = Math.clamp(limit <= 0 ? 500 : limit, 1, Math.max(1, maxLimit));
-        return new AuditQuery(start, end, blankToNull(action), blankToNull(actor), blankToNull(jobId),
+        return new AuditQuery(start, end, blankToNull(action), blankToNull(user), blankToNull(jobId),
                 blankToNull(outcome), blankToNull(requestId), bounded);
     }
 
@@ -42,8 +42,8 @@ public record AuditQuery(LocalDate from, LocalDate to, String action, String act
 
     public boolean matches(JobDtos.AuditRecord entry) {
         return (action == null || action.equalsIgnoreCase(entry.action()))
-                && (actor == null || entry.actor() != null && entry.actor().toLowerCase(java.util.Locale.ROOT)
-                        .contains(actor.toLowerCase(java.util.Locale.ROOT)))
+                && (user == null || entry.user() != null && entry.user().toLowerCase(java.util.Locale.ROOT)
+                        .contains(user.toLowerCase(java.util.Locale.ROOT)))
                 && (jobId == null || jobId.equals(entry.jobId()))
                 && (outcome == null || outcome.equalsIgnoreCase(entry.outcome()))
                 // The Request column is correlatable server-side, not only by eye.

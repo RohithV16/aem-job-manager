@@ -306,6 +306,7 @@ describe('column reordering by drag', () => {
     const transfer = dataTransfer();
 
     expect(header(container, 'actions')).not.toHaveAttribute('draggable', 'true');
+    expect(header(container, 'actions')).not.toHaveAttribute('tabindex');
     fireEvent.dragStart(header(container, 'actions'), { dataTransfer: transfer });
     expect(transfer.setData).not.toHaveBeenCalled();
     expect(header(container, 'actions')).not.toHaveClass('is-dragging');
@@ -314,7 +315,42 @@ describe('column reordering by drag', () => {
   it('renders no draggable headers when no move handler is supplied', () => {
     const { container } = renderTable();
     expect(header(container, 'status')).not.toHaveAttribute('draggable', 'true');
+    expect(header(container, 'status')).not.toHaveAttribute('tabindex');
     expect(header(container, 'status')).not.toHaveAttribute('title');
+  });
+
+  it('puts reorderable headers in the tab order and moves them with the arrow keys', () => {
+    const onMoveColumn = vi.fn();
+    const { container } = renderTable({ onMoveColumn });
+    const status = header(container, 'status');
+
+    expect(status).toHaveAttribute('tabindex', '0');
+    expect(status.getAttribute('title')).toContain('Left/Right arrows');
+
+    fireEvent.keyDown(status, { key: 'ArrowRight' });
+    expect(onMoveColumn).toHaveBeenLastCalledWith('status', 'topic');
+    fireEvent.keyDown(status, { key: 'ArrowLeft' });
+    expect(onMoveColumn).toHaveBeenLastCalledWith('status', 'created');
+
+    onMoveColumn.mockClear();
+    fireEvent.keyDown(header(container, 'job'), { key: 'ArrowLeft' });
+    fireEvent.keyDown(header(container, 'progress'), { key: 'ArrowRight' });
+    fireEvent.keyDown(header(container, 'actions'), { key: 'ArrowLeft' });
+    fireEvent.keyDown(status, { key: 'a' });
+    expect(onMoveColumn).not.toHaveBeenCalled();
+  });
+
+  it('leaves arrow keys on the nested sort button to the sort control', () => {
+    const onMoveColumn = vi.fn();
+    const onSort = vi.fn();
+    const { container } = renderTable({ onMoveColumn, onSort, sort: 'state', order: 'asc' });
+    const status = header(container, 'status');
+    const sortButton = status.querySelector<HTMLElement>('.ajm-table__sort');
+
+    expect(sortButton).not.toBeNull();
+    fireEvent.keyDown(sortButton as HTMLElement, { key: 'ArrowRight' });
+    fireEvent.keyDown(sortButton as HTMLElement, { key: 'ArrowLeft' });
+    expect(onMoveColumn).not.toHaveBeenCalled();
   });
 });
 
@@ -788,12 +824,27 @@ describe('sortable headers and job id actions', () => {
       await act(async () => {
         fireEvent.click(copy);
       });
+      expect(copy.querySelector('.lucide-check')).not.toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(copy.querySelector('.lucide-check')).not.toBeNull();
+
       await act(async () => {
         fireEvent.click(copy);
       });
+      expect(writeText).toHaveBeenCalledTimes(2);
+      // The original timer would fire at 1600 ms; the second copy pushed it to 2600 ms.
       await act(async () => {
-        vi.advanceTimersByTime(1700);
+        vi.advanceTimersByTime(700);
       });
+      expect(copy.querySelector('.lucide-check')).not.toBeNull();
+
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(copy.querySelector('.lucide-copy')).not.toBeNull();
+      expect(copy.querySelector('.lucide-check')).toBeNull();
       unmount();
     } finally {
       vi.useRealTimers();

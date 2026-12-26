@@ -86,7 +86,7 @@ public class ElevationServlet extends ApiServlet {
                 throw ApiException.badRequest("A reason of at least "
                         + settings(context).minReasonLength() + " characters is required to enable writes.");
             }
-            String actor = ApiSupport.userId(request);
+            String user = ApiSupport.userId(request);
             Map<String, String> metadata = new LinkedHashMap<>();
             // INTENT records what the caller asked for; the OK row records the clamped
             // effective window from State so neither row misstates the actual grant.
@@ -106,7 +106,7 @@ public class ElevationServlet extends ApiServlet {
             // never be written. If the audit cannot be recorded, refuse to overwrite the record.
             ElevationService.State state;
             try {
-                ElevationService.State lapsed = elevation.lapsedFor(actor);
+                ElevationService.State lapsed = elevation.lapsedFor(user);
                 if (lapsed != null) {
                     boolean lapseAudited = audit(new ApiSupport.AuditParameters(request, context,
                             capabilities, ACTION_ELEVATION, lapsed.userId(), null, "EXPIRED",
@@ -120,7 +120,7 @@ public class ElevationServlet extends ApiServlet {
                 }
                 // The grant is written for the caller only: elevation is per user, so this request
                 // can never lift the read-only switch for anybody else.
-                state = grant(actor, reason, ticket, minutes);
+                state = grant(user, reason, ticket, minutes);
             } catch (RuntimeException exception) {
                 auditFailure(request, context, capabilities, ACTION_ELEVATION, null, null,
                         "Write mode elevation failed: " + exception.getMessage(), started, metadata,
@@ -131,7 +131,7 @@ public class ElevationServlet extends ApiServlet {
             okMetadata.put("minutes", Integer.toString(effectiveMinutes(state, minutes)));
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "OK",
-                    "Write mode enabled for " + actor + " until " + state.expiresAt() + ".", started,
+                    "Write mode enabled for " + user + " until " + state.expiresAt() + ".", started,
                     okMetadata));
             if (relay != null) {
                 long grantedMinutes = state.grantedAt() != null && state.expiresAt() != null
@@ -139,8 +139,8 @@ public class ElevationServlet extends ApiServlet {
                         .toMinutes())
                         : minutes;
                 relay.afterOperation(new ChatOpsRelay.OperationParameters(ACTION_ELEVATION,
-                        actor, capabilities.role(), reason,
-                        "Write mode enabled for " + actor + " for " + grantedMinutes
+                        user, capabilities.role(), reason,
+                        "Write mode enabled for " + user + " for " + grantedMinutes
                                 + " minutes, until " + state.expiresAt() + ".", List.of(),
                         ApiSupport.consoleUrl(context),
                         io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request)));
@@ -183,9 +183,9 @@ public class ElevationServlet extends ApiServlet {
                 java.time.Duration.between(state.grantedAt(), state.expiresAt()).toMinutes());
     }
 
-    private ElevationService.State grant(String actor, String reason, String ticket, int minutes) {
+    private ElevationService.State grant(String user, String reason, String ticket, int minutes) {
         try {
-            return elevation.grant(actor, reason, ticket, minutes);
+            return elevation.grant(user, reason, ticket, minutes);
         } catch (IllegalArgumentException exception) {
             throw refused(exception);
         } catch (IllegalStateException exception) {
@@ -245,17 +245,17 @@ public class ElevationServlet extends ApiServlet {
             // The tier gate is an invariant for every write endpoint, including one whose
             // direction is benign (it ends a write window). Match doPost: tier before role checks.
             context.requireWriteTier();
-            String actor = ApiSupport.userId(request);
-            String target = ApiSupport.param(request, "user", actor);
+            String user = ApiSupport.userId(request);
+            String target = ApiSupport.param(request, "user", user);
             // A user may always end their own grant, even if they were demoted after it was issued;
             // revoking another user's grant remains an administrator operation.
-            if (!target.equals(actor) && !ApiSupport.isAdmin(capabilities)) {
+            if (!target.equals(user) && !ApiSupport.isAdmin(capabilities)) {
                 throw ApiException.forbidden("Only an administrator may revoke another user's elevation.");
             }
             RequestGuard.requireWrite(request);
             boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "INTENT",
-                    target.equals(actor) ? "Write mode disable requested."
+                    target.equals(user) ? "Write mode disable requested."
                             : "Write mode disable requested for " + target + ".", started, Map.of()));
             if (!audited) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
@@ -272,11 +272,11 @@ public class ElevationServlet extends ApiServlet {
             }
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "OK",
-                    revoked ? "Write mode disabled early for " + target + " by " + actor + "."
+                    revoked ? "Write mode disabled early for " + target + " by " + user + "."
                             : "No elevation to disable for " + target + ".", started, Map.of()));
             if (relay != null && revoked) {
                 relay.afterOperation(new ChatOpsRelay.OperationParameters("ELEVATION_REVOKE",
-                        actor, capabilities.role(), null,
+                        user, capabilities.role(), null,
                         "Write mode disabled early for " + target + ".", List.of(),
                         ApiSupport.consoleUrl(context),
                         io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request)));
