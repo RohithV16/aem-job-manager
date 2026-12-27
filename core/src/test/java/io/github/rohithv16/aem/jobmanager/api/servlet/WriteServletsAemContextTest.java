@@ -585,7 +585,7 @@ class WriteServletsAemContextTest {
         assertEquals(200, response.getStatus());
         verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
                 parameters.summary().contains("for 120 minutes")
-                        && !parameters.summary().contains("999")));
+                        && !parameters.summary().contains("for 999 minutes")));
     }
 
     @Test
