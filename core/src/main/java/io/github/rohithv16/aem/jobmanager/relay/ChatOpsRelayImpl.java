@@ -78,6 +78,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     private static final int MAX_ITEMS = 10;
     private static final int INLINE_LOG_LINES = 10;
     private static final int MAX_ATTACHMENT_BYTES = 256 * 1024;
+    private static final String DEFAULT_DASHBOARD_PATH = "/apps/aem-job-manager/content/dashboard.html";
     private static final String JOB_ID_LABEL = "Job id";
     private static final String RESULT_LABEL = "Result: ";
     private static final String FAILURE_LABEL = "failure";
@@ -236,7 +237,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
                     "job-" + safeFilePart(jobId) + ".txt", failureLog(auditRecord)));
             List<Item> items = List.of(new Item(jobId, topic, state, auditRecord.resultMessage()));
             Notification notification = new Notification("JOB_FAILED", "system", null, null, message,
-                    items, consoleUrl == null || consoleUrl.isBlank() ? settings.relayConsoleUrl() : consoleUrl,
+                    items, consoleUrl == null || consoleUrl.isBlank() ? settings.environmentAuthorDomain() : consoleUrl,
                     Category.FAILURE, details, attachments);
             return enqueue(notification);
         } catch (RuntimeException exception) {
@@ -279,7 +280,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
                 return new Delivery(Outcome.FILTERED, "No successful jobs to report.", remaining(null));
             }
             String summary = copy.size() + " succeeded job" + (copy.size() == 1 ? "" : "s") + ".";
-            String url = consoleUrl == null || consoleUrl.isBlank() ? settings.relayConsoleUrl() : consoleUrl;
+            String url = consoleUrl == null || consoleUrl.isBlank() ? settings.environmentAuthorDomain() : consoleUrl;
             return enqueue(new Notification("SUCCESS_DIGEST", "system", null, null, summary, copy,
                     url, Category.SUCCESS, Map.of(), List.of()));
         } catch (RuntimeException exception) {
@@ -737,6 +738,13 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             }
             if (uri.getHost() == null || uri.getHost().isBlank() || uri.getUserInfo() != null) {
                 return null;
+            }
+            String path = uri.getRawPath();
+            boolean bareOrigin = (path == null || path.isEmpty() || "/".equals(path))
+                    && uri.getRawQuery() == null && uri.getRawFragment() == null;
+            if (bareOrigin) {
+                String base = trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+                return base + DEFAULT_DASHBOARD_PATH;
             }
             return trimmed;
         } catch (IllegalArgumentException exception) {

@@ -211,11 +211,16 @@ public @interface JobManagerConfig {
     String[] relayEmailRecipients() default {};
 
     @AttributeDefinition(
-            name = "Console URL for notification links",
-            description = "Absolute URL of the console used in notification links. When empty, notification links are omitted and readiness reports WARN; the request Host header is never used as a fallback.",
+            name = "Environment author domain",
+            description = "Author domain/origin for this environment (for example "
+                    + "https://author-p12345.adobeaemcloud.com) used to build notification links. "
+                    + "The fixed dashboard path (/apps/aem-job-manager/content/dashboard.html) is appended "
+                    + "automatically when only an origin is given; full URLs with a path are kept as-is. "
+                    + "When empty, notification links are omitted and readiness reports WARN; the request "
+                    + "Host header is never used as a fallback.",
             type = AttributeType.STRING
     )
-    String relayConsoleUrl() default "";
+    String environmentAuthorDomain() default "";
 
     @AttributeDefinition(
             name = "Notify about failures",

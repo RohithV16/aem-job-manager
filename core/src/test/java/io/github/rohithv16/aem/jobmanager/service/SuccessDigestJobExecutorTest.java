@@ -50,7 +50,7 @@ class SuccessDigestJobExecutorTest {
     void aDigestRunSendsOneGroupedBatchAndDoesNotRepeatTheSameJobs() throws Exception {
         SuccessDigestJobExecutor executor = new SuccessDigestJobExecutor();
         JobManagerSettings settings = settings();
-        when(settings.relayConsoleUrl()).thenReturn("https://console.example/dashboard.html");
+        when(settings.environmentAuthorDomain()).thenReturn("https://console.example/dashboard.html");
         JobManager jobManager = mock(JobManager.class);
         stubSucceeded(jobManager, job("job-1"));
         ChatOpsRelay relay = mock(ChatOpsRelay.class);
