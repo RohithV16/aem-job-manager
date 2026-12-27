@@ -236,7 +236,8 @@ the audit service user is append-only.
   each Sling query (the per-query window is further bounded by `MAX_PROBE = 2000`, with one extra
   probe row requested — 2,001 — to detect truncation). A cursor minted under
   different filters or sort order, or older than one hour, reports `cursorExpired` and starts at
-  the top rather than shifting the page.
+  the top rather than shifting the page. The time window is applied per request and excluded from
+  the filter signature so a rolling relative window does not expire the next page.
 - `sort`, `order`: `created`, `started`, `finished`, `duration`, `state`, `topic`; `asc`/`desc`
 
 `JobQueryService` scans the requested topics (or all topics) across the Sling query types needed
@@ -245,7 +246,7 @@ scan is bounded, and a bucket that reaches its limit sets `pagination.truncated`
 instead of silently dropping rows. Internal execution and cache bounds in `JobQueryServiceImpl`:
 
 - `MAX_PROBE = 2000` caps the rows in each `(topic, state)` query window; the Sling probe asks for one extra row (up to 2,001)
-- `MAX_SCAN_PAIRS = 32`, `SCAN_CONCURRENCY = 8` (global semaphore bulkhead on a virtual-thread executor), and `SCAN_TIMEOUT_SECONDS = 30`
+- `MAX_SCAN_PAIRS = 64`, `SCAN_CONCURRENCY = 8` (global semaphore bulkhead on a virtual-thread executor), and `SCAN_TIMEOUT_SECONDS = 30`
 - In-bundle caches: `CACHE_MAX = 64`, `CACHE_MAX_AGE_MS = 60_000`, `FACET_CACHE_MIN_MS = 10_000` (short cache driven by `queryCacheSeconds` absorbs auto-refresh bursts)
 - Supporting store reclaim window: `ActionRequestStoreImpl` uses `STALE_CLAIM_MS = 120_000` for reclaiming abandoned idempotency claims.
 

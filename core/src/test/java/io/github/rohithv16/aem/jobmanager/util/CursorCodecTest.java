@@ -105,6 +105,27 @@ class CursorCodecTest {
     }
 
     @Test
+    void aSlidingTimeWindowKeepsTheCursorValid() {
+        Instant from = Instant.parse("2026-12-26T13:45:52.799Z");
+        Instant to = Instant.parse("2026-12-27T13:45:52.799Z");
+        JobQuery window = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null, "",
+                from, to, 50, null, "created", "desc", false, null, null);
+        JobQuery shifted = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null, "",
+                from.plusSeconds(20), to, 50, null, "created", "desc", false, null, null);
+        JobQuery otherSearch = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null, "other",
+                from, to, 50, null, "created", "desc", false, null, null);
+
+        String signature = CursorCodec.filterSignature(window);
+        assertTrue(signature.matches("^[0-9a-f]{16}$"), signature);
+        assertEquals(signature, CursorCodec.filterSignature(window));
+        assertEquals(signature, CursorCodec.filterSignature(shifted),
+                "a rolling relative window advances between pages and must not expire the cursor");
+        assertNotEquals(signature, CursorCodec.filterSignature(otherSearch));
+        String token = CursorCodec.encode(window, "1", "job-1");
+        assertTrue(CursorCodec.sameQuery(CursorCodec.decode(token), shifted));
+    }
+
+    @Test
     void asOfIsExposedForTheExpiryReport() {
         String token = CursorCodec.encode(query("custom", Set.of(), "created", "desc"), "1", "j");
         Instant asOf = CursorCodec.asOf(CursorCodec.decode(token));

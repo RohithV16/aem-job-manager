@@ -1441,11 +1441,11 @@ class JobQueryServiceImplBehaviourTest {
 
         JobDtos.ListResponse response = service.list(query("custom"), admin());
 
-        assertEquals(32, countFindJobs(), "at most 32 (topic, type) scan pairs");
+        assertEquals(64, countFindJobs(), "at most 64 (topic, type) scan pairs");
         assertTrue(response.pagination().truncated());
         assertTrue(response.warnings().stream().anyMatch(line -> line.contains("scan limit")),
                 response.warnings().toString());
-        verify(jobManager, org.mockito.Mockito.times(32))
+        verify(jobManager, org.mockito.Mockito.times(64))
                 .findJobs(any(), any(), eq(2001L), any());
     }
 }

@@ -73,7 +73,7 @@ public class JobQueryServiceImpl implements JobQueryService {
     /** Facet counts are reused for at least this long even when the page cache is shorter. */
     private static final long FACET_CACHE_MIN_MS = 10_000L;
     /** Global cap on (topic, state) findJobs pairs per request. */
-    private static final int MAX_SCAN_PAIRS = 32;
+    private static final int MAX_SCAN_PAIRS = 64;
     /** Global cap on rows requested per findJobs call. */
     private static final int MAX_PROBE = 2000;
     /** Bounded fan-out across (topic, state) pairs. */

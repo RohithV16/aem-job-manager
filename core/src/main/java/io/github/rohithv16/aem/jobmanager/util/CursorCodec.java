@@ -116,8 +116,9 @@ public final class CursorCodec {
         canonical.put("rawStates", new TreeMap<>(unique(query.rawStates())));
         canonical.put("queue", query.queue());
         canonical.put("search", query.search());
-        canonical.put("from", query.from());
-        canonical.put("to", query.to());
+        // Relative windows resolve their start again on every request, so a rolling "last 24
+        // hours" can never match an exact instant from an earlier page. The keyset seek only needs
+        // the sort key and job id to stay valid as rows enter or leave the window.
         canonical.put("group", query.group());
         canonical.put("fingerprint", query.fingerprint());
         try {

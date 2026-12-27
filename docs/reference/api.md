@@ -312,7 +312,8 @@ created or removed between requests cannot shift the page and make it repeat or 
 
 - The token also carries a hash of the filters and sort. A token from another query is **not**
   applied; the response sets `pagination.cursorExpired: true` and starts at the top instead of
-  returning a subtly shifted page.
+  returning a subtly shifted page. The resolved time window is not part of that hash: a relative
+  window advances on every request, and the keyset seek stays correct as rows enter or leave it.
 - A token older than one hour is treated as expired.
 - Integer offsets are rejected with `400` and a readable message - never reinterpreted.
 - `pagination.available` is the number of rows that matched the filters; `windowSize` is how many
