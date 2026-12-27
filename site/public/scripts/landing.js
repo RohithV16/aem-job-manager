@@ -89,7 +89,15 @@
     const searchResults = searchDialog.querySelector('[data-search-results]');
     const closeBtn = searchDialog.querySelector('[data-close-search]');
     const pagefindUrl = searchDialog.getAttribute('data-pagefind-url') || '/pagefind/pagefind.js';
-    const docsUrl = searchDialog.getAttribute('data-docs-url') || '/docs/';
+    const rawDocsUrl = searchDialog.getAttribute('data-docs-url') || '/docs/';
+    const docsUrl = (() => {
+      try {
+        const parsed = new URL(rawDocsUrl, window.location.origin);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '/docs/';
+      } catch (error) {
+        return '/docs/';
+      }
+    })();
     let pagefindPromise = null;
     let searchSeq = 0;
     let debounceTimer = null;
