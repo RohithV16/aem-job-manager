@@ -349,14 +349,21 @@ public final class JobMapper {
             if (values.size() >= MAX_PROPERTIES || isPlatformKey(name)) {
                 continue;
             }
+            if (isSensitiveName(name, patterns)) {
+                values.put(name, REDACTED);
+                continue;
+            }
             Object value = job.getProperty(name);
             if (value != null) {
-                // Scrub nested structures before formatting so configured pattern names do not
-                // survive inside a map/array that is about to become one display string.
-                values.put(name, format(scrubValue(value, patterns)));
+                // Scrub every leaf (including non-String CharSequences/custom objects) before
+                // formatting so configured pattern names do not survive inside a map/array and
+                // container text is not re-scrubbed after formatting (which would eat its closing
+                // brace/bracket).
+                Object scrubbed = scrubValue(value, patterns);
+                values.put(name, format(scrubbed));
             }
         }
-        return redactProperties(values, patterns);
+        return values;
     }
 
     /** The placeholder a redacted property value is replaced with. The name is never replaced. */
@@ -401,6 +408,9 @@ public final class JobMapper {
         if (value instanceof String string) {
             return redactText(string);
         }
+        if (value instanceof CharSequence sequence) {
+            return redactText(sequence.toString());
+        }
         if (value instanceof Map<?, ?> map) {
             Map<Object, Object> copy = new LinkedHashMap<>();
             int bytes = 2;
@@ -409,15 +419,19 @@ public final class JobMapper {
                 if (index++ >= MAX_CONTAINER_ITEMS) {
                     break;
                 }
+                Object originalKey = entry.getKey();
+                Object key = scrubbedKey(originalKey);
                 Object nested = entry.getValue();
-                Object scrubbed = entry.getKey() instanceof String key && redactName(key, patterns)
+                // redactName runs on the rendered key so a non-String key that reads as a
+                // sensitive name (or matches a configured glob) cannot carry a raw value.
+                Object scrubbed = key instanceof String text && redactName(text, patterns)
                         ? REDACTED : scrubValue(nested, patterns, remainingBytes);
-                int cost = budgetSize(entry.getKey()) + 1 + budgetSize(scrubbed)
+                int cost = budgetSize(key) + 1 + budgetSize(scrubbed)
                         + (copy.isEmpty() ? 0 : 1);
                 if (remainingBytes > 0 && bytes + cost > remainingBytes) {
                     break;
                 }
-                copy.put(entry.getKey(), scrubbed);
+                copy.put(key, scrubbed);
                 bytes += cost;
             }
             return copy;
@@ -456,7 +470,26 @@ public final class JobMapper {
             }
             return copy;
         }
-        return value;
+        if (value == null || value instanceof Boolean
+                || value instanceof java.util.Date || value instanceof java.util.Calendar
+                || isStandardNumber(value)) {
+            return value;
+        }
+        return redactText(String.valueOf(value));
+    }
+
+    private static boolean isStandardNumber(Object value) {
+        return value instanceof Integer || value instanceof Long || value instanceof Short
+                || value instanceof Byte || value instanceof Double || value instanceof Float
+                || value instanceof java.math.BigDecimal || value instanceof java.math.BigInteger;
+    }
+
+    /** Renders every map key and scrubs it so serialising or formatting cannot leak credentials. */
+    private static Object scrubbedKey(Object key) {
+        if (key == null) {
+            return null;
+        }
+        return redactText(key instanceof String text ? text : String.valueOf(key));
     }
 
     /** Public name-only check for diagnostics/notifications that redact one key at a time. */
@@ -522,13 +555,13 @@ public final class JobMapper {
     private static void addSanitizedEntry(String name, Object value, int maxBytes,
             List<java.util.regex.Pattern> patterns, Map<String, Object> values, Budget budget) {
         SanitizeEntry entry = sanitizeEntry(name, value, patterns);
-        // The quarantine budget is measured in UTF-8 bytes, not UTF-16 chars, so multibyte
-        // payloads cannot exceed it by up to 4x.
-        int size = utf8Bytes(name) + utf8Bytes(entry.raw());
+        // The quarantine budget is measured against the serialized JSON entry: escaped key and
+        // value text plus quotes, the colon and a brace/comma reserve.
+        int size = jsonStringBytes(name) + 1 + jsonStringBytes(entry.text()) + 2;
         if (values.size() >= MAX_PROPERTIES || budget.bytes + size > maxBytes) {
             budget.omitted = true;
         } else {
-            if (entry.text().length() < entry.raw().length()) {
+            if (entry.text().length() < entry.raw().length() || entry.truncated()) {
                 budget.omitted = true;
             }
             values.put(name, entry.text());
@@ -540,17 +573,20 @@ public final class JobMapper {
             List<java.util.regex.Pattern> patterns) {
         boolean sensitive = redactName(name, patterns);
         if (sensitive) {
-            return new SanitizeEntry(REDACTED, REDACTED);
+            return new SanitizeEntry(REDACTED, REDACTED, false);
         }
         if (value instanceof String string) {
             String scrubbed = redactText(string);
-            return new SanitizeEntry(limit(scrubbed), scrubbed);
+            boolean truncated = scrubbed.length() > MAX_PROPERTY_LENGTH;
+            return new SanitizeEntry(limit(scrubbed), scrubbed, truncated);
         }
-        String rendered = format(scrubValue(value, patterns));
-        return new SanitizeEntry(rendered, rendered);
+        boolean[] truncated = {false};
+        Object scrubbed = scrubValue(value, patterns);
+        String rendered = format(scrubbed, truncated);
+        return new SanitizeEntry(rendered, rendered, truncated[0]);
     }
 
-    private record SanitizeEntry(String text, String raw) {
+    private record SanitizeEntry(String text, String raw, boolean truncated) {
     }
 
     private static final class Budget {
@@ -592,9 +628,10 @@ public final class JobMapper {
     private static void addTypedEntry(String name, Object value, int maxBytes,
             List<java.util.regex.Pattern> patterns, Map<String, Object> values,
             Map<String, String> types, Budget budget) {
-        int remaining = Math.max(0, maxBytes - budget.bytes - utf8Bytes(name));
+        int keySize = jsonStringBytes(name) + 1 + 2;
+        int remaining = Math.max(0, maxBytes - budget.bytes - keySize);
         StoredValue stored = storedValue(value, redactName(name, patterns), patterns, remaining);
-        int size = utf8Bytes(name) + stored.bytes();
+        int size = keySize + stored.bytes();
         // A string shortened by limit is still useful and is kept with omitted=true; a nested
         // container truncated by the byte budget is dropped rather than stored half-empty.
         boolean truncatedContainer = stored.truncated() && !(stored.value() instanceof String);
@@ -616,18 +653,18 @@ public final class JobMapper {
     private static StoredValue storedValue(Object value, boolean sensitive,
             List<java.util.regex.Pattern> patterns, int remainingBytes) {
         if (sensitive) {
-            return new StoredValue(REDACTED, null, REDACTED, false, utf8Bytes(REDACTED));
+            return new StoredValue(REDACTED, null, REDACTED, false, jsonStringBytes(REDACTED));
         }
         if (value instanceof String string) {
             String scrubbed = redactText(string);
             String stored = limit(scrubbed);
             return new StoredValue(stored, null, scrubbed,
-                    stored.length() < scrubbed.length(), utf8Bytes(scrubbed));
+                    scrubbed.length() > MAX_PROPERTY_LENGTH, jsonStringBytes(stored));
         }
-        if (value instanceof Number number) {
+        if (value instanceof Number number && isStandardNumber(number)) {
             String raw = String.valueOf(number);
             return new StoredValue(number, "number:" + number.getClass().getName(),
-                    raw, false, utf8Bytes(raw));
+                    raw, false, budgetSize(number));
         }
         if (value instanceof Boolean bool) {
             String raw = String.valueOf(bool);
@@ -636,15 +673,15 @@ public final class JobMapper {
         if (value instanceof Character character) {
             String rendered = redactText(String.valueOf(character));
             return new StoredValue(rendered, null, String.valueOf(character), false,
-                    utf8Bytes(rendered));
+                    jsonStringBytes(rendered));
         }
         if (value instanceof java.util.Date date) {
             String iso = iso(date.toInstant());
-            return new StoredValue(iso, "date", iso, false, utf8Bytes(iso));
+            return new StoredValue(iso, "date", iso, false, jsonStringBytes(iso));
         }
         if (value instanceof java.util.Calendar calendar) {
             String iso = iso(calendar.toInstant());
-            return new StoredValue(iso, "calendar", iso, false, utf8Bytes(iso));
+            return new StoredValue(iso, "calendar", iso, false, jsonStringBytes(iso));
         }
         if (value.getClass().isArray()) {
             return storedArray(value, patterns, remainingBytes);
@@ -655,10 +692,11 @@ public final class JobMapper {
         if (value instanceof Map<?, ?> map) {
             return storedMap(map, patterns, remainingBytes);
         }
-        String raw = format(value);
+        boolean[] truncated = {false};
+        String raw = format(value, truncated);
         String rendered = redactText(raw);
         return new StoredValue(rendered, null, rendered,
-                rendered.length() < raw.length(), utf8Bytes(rendered));
+                truncated[0] || rendered.length() < raw.length(), jsonStringBytes(rendered));
     }
 
     /**
@@ -733,7 +771,8 @@ public final class JobMapper {
                 truncated = true;
                 break;
             }
-            Object key = entry.getKey();
+            Object originalKey = entry.getKey();
+            Object key = scrubbedKey(originalKey);
             Object nested = entry.getValue();
             Object scrubbed = key instanceof String text && redactName(text, patterns)
                     ? REDACTED : scrubValue(nested, patterns, remainingBytes);
@@ -751,10 +790,49 @@ public final class JobMapper {
 
         /** UTF-8 serialized cost of one value, used for the incremental budget. */
     private static int budgetSize(Object value) {
+        if (value == null) {
+            return 4;
+        }
+        if (value instanceof Boolean bool) {
+            return bool ? 4 : 5;
+        }
+        if (value instanceof Number number) {
+            boolean nonFinite = (number instanceof Double d && !Double.isFinite(d))
+                    || (number instanceof Float f && !Float.isFinite(f));
+            if (!nonFinite) {
+                return number.toString().length();
+            }
+        }
+        if (value instanceof String str) {
+            if (needsJsonEscaping(str)) {
+                return jsonStringBytes(str);
+            }
+            return utf8Bytes(str) + 2;
+        }
         try {
             return utf8Bytes(Json.MAPPER.writeValueAsString(value));
         } catch (Exception exception) {
             return utf8Bytes(String.valueOf(value));
+        }
+    }
+
+    private static boolean needsJsonEscaping(String value) {
+        for (int index = 0; index < value.length(); index++) {
+            char ch = value.charAt(index);
+            if (ch < 0x20 || ch == 0x7f || ch == '"' || ch == '\\'
+                    || Character.isSurrogate(ch)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int jsonStringBytes(String value) {
+        try {
+            return utf8Bytes(Json.MAPPER.writeValueAsString(value));
+        } catch (Exception exception) {
+            // Every UTF-16 code unit can become at most six ASCII bytes (escaped) plus quotes.
+            return value.length() * 6 + 2;
         }
     }
 
@@ -769,16 +847,9 @@ public final class JobMapper {
             case String text -> {
                 String scrubbed = redactText(text);
                 String limited = limit(scrubbed);
-                yield new SanitizedItem(limited, limited.length() < scrubbed.length());
+                yield new SanitizedItem(limited, scrubbed.length() > MAX_PROPERTY_LENGTH);
             }
-            case Character character ->
-                    new SanitizedItem(redactText(String.valueOf(character)), false);
-            case Map<?, ?> ignored -> new SanitizedItem(scrubValue(item, patterns, 0), false);
-            case java.util.Collection<?> ignored ->
-                    new SanitizedItem(scrubValue(item, patterns, 0), false);
-            default -> item != null && item.getClass().isArray()
-                    ? new SanitizedItem(scrubValue(item, patterns, 0), false)
-                    : new SanitizedItem(item, false);
+            default -> new SanitizedItem(scrubValue(item, patterns, 0), false);
         };
     }
 
@@ -787,11 +858,7 @@ public final class JobMapper {
         return switch (item) {
             case null -> null;
             case String text -> redactText(text);
-            case Character character -> redactText(String.valueOf(character));
-            case Map<?, ?> ignored -> scrubValue(item, patterns, 0);
-            case java.util.Collection<?> ignored -> scrubValue(item, patterns, 0);
-            default -> item != null && item.getClass().isArray()
-                    ? scrubValue(item, patterns, 0) : item;
+            default -> scrubValue(item, patterns, 0);
         };
     }
 
@@ -874,7 +941,7 @@ public final class JobMapper {
         // regex scanning or StringBuilder growth unbounded.
         String input = value;
         if (input.length() > MAX_REDACT_LINE_LENGTH) {
-            input = input.substring(0, MAX_REDACT_LINE_LENGTH) + REDACT_LINE_TRUNCATED;
+            input = safeCut(input, MAX_REDACT_LINE_LENGTH) + REDACT_LINE_TRUNCATED;
         }
         // Every rule needs one of these key words or an auth scheme word. Most result messages and
         // property values hit none of them, so skip the three regex passes without allocating a
@@ -990,6 +1057,10 @@ public final class JobMapper {
     }
 
     public static String format(Object value) {
+        return format(value, null);
+    }
+
+    private static String format(Object value, boolean[] truncated) {
         if (value instanceof java.util.Calendar calendar) {
             return iso(calendar.toInstant());
         }
@@ -1000,13 +1071,13 @@ public final class JobMapper {
             // Stream the array into the display bound instead of allocating a full deepToString
             // copy of a potentially huge property first.
             StringBuilder out = new StringBuilder(128);
-            appendArray(out, value, 0);
+            appendArray(out, value, 0, truncated);
             return out.toString();
         }
-        return limit(String.valueOf(value));
+        return limit(String.valueOf(value), truncated);
     }
 
-    private static void appendArray(StringBuilder out, Object array, int depth) {
+    private static void appendArray(StringBuilder out, Object array, int depth, boolean[] truncated) {
         int length = java.lang.reflect.Array.getLength(array);
         out.append('[');
         for (int index = 0; index < length && out.length() < MAX_PROPERTY_LENGTH; index++) {
@@ -1015,7 +1086,7 @@ public final class JobMapper {
             }
             Object item = java.lang.reflect.Array.get(array, index);
             if (item != null && item.getClass().isArray() && depth < 16) {
-                appendArray(out, item, depth + 1);
+                appendArray(out, item, depth + 1, truncated);
             } else if (item != null && item.getClass().isArray()) {
                 out.append("[...]");
             } else {
@@ -1023,15 +1094,48 @@ public final class JobMapper {
             }
         }
         if (out.length() >= MAX_PROPERTY_LENGTH) {
-            out.setLength(MAX_PROPERTY_LENGTH);
+            out.setLength(cutWithoutSplittingSurrogate(out, MAX_PROPERTY_LENGTH));
             out.append('…');
+            if (truncated != null) {
+                truncated[0] = true;
+            }
             return;
         }
         out.append(']');
     }
 
     private static String limit(String value) {
-        return value.length() <= MAX_PROPERTY_LENGTH ? value : value.substring(0, MAX_PROPERTY_LENGTH) + "…";
+        return limit(value, null);
+    }
+
+    private static String limit(String value, boolean[] truncated) {
+        if (value.length() <= MAX_PROPERTY_LENGTH) {
+            return value;
+        }
+        if (truncated != null) {
+            truncated[0] = true;
+        }
+        return safeCut(value, MAX_PROPERTY_LENGTH) + "…";
+    }
+
+    private static int cutWithoutSplittingSurrogate(CharSequence value, int end) {
+        int cut = Math.min(end, value.length());
+        while (cut > 0) {
+            char last = value.charAt(cut - 1);
+            if (Character.isHighSurrogate(last)) {
+                cut--;
+            } else if (Character.isLowSurrogate(last)
+                    && (cut < 2 || !Character.isHighSurrogate(value.charAt(cut - 2)))) {
+                cut--;
+            } else {
+                break;
+            }
+        }
+        return cut;
+    }
+
+    private static String safeCut(String value, int end) {
+        return value.substring(0, cutWithoutSplittingSurrogate(value, end));
     }
 
     private static Instant instant(java.util.Calendar value) {

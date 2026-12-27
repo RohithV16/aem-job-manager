@@ -113,19 +113,18 @@ public class RoleResolver {
         if (resolver == null || userId == null || userId.isBlank() || ANONYMOUS.equals(userId)) {
             return new PrincipalView(Role.NONE, List.of());
         }
-        if ("admin".equals(userId)) {
-            Map<String, List<String>> serviceCache = ancestorCache == null ? new HashMap<>() : ancestorCache;
-            Map<String, List<String>> callerCache = serviceFallback == resolver ? serviceCache : new HashMap<>();
-            List<MembershipPath> paths = mergePaths(
-                    membershipPaths(resolver, userId, callerCache),
+        Map<String, List<String>> serviceCache = ancestorCache == null ? new HashMap<>() : ancestorCache;
+        List<MembershipPath> paths;
+        if (serviceFallback == resolver) {
+            paths = membershipPaths(serviceFallback, userId, serviceCache);
+        } else {
+            paths = mergePaths(
+                    membershipPaths(resolver, userId, new HashMap<>()),
                     membershipPaths(serviceFallback, userId, serviceCache));
+        }
+        if ("admin".equals(userId)) {
             return new PrincipalView(Role.ADMIN, paths);
         }
-        Map<String, List<String>> serviceCache = ancestorCache == null ? new HashMap<>() : ancestorCache;
-        Map<String, List<String>> callerCache = serviceFallback == resolver ? serviceCache : new HashMap<>();
-        List<MembershipPath> paths = mergePaths(
-                membershipPaths(resolver, userId, callerCache),
-                membershipPaths(serviceFallback, userId, serviceCache));
         return new PrincipalView(highestRole(paths), paths);
     }
 
@@ -468,9 +467,11 @@ public class RoleResolver {
                     direct.add(parent.getID());
                 }
             }
-            for (String groupId : configuredGroups()) {
-                List<String> path = pathTo(userManager, direct, groupId, ancestorCache);
-                if (!path.isEmpty()) {
+            Set<String> targets = configuredGroups();
+            Map<String, List<String>> foundPaths = pathsTo(userManager, direct, targets, ancestorCache);
+            for (String groupId : targets) {
+                List<String> path = foundPaths.get(groupId);
+                if (path != null && !path.isEmpty()) {
                     paths.add(new MembershipPath(groupId, roleForGroup(groupId), path));
                 }
             }
@@ -489,29 +490,34 @@ public class RoleResolver {
         }
     }
 
-    private List<String> pathTo(UserManager userManager, List<String> direct, String target,
-            Map<String, List<String>> ancestorCache) {
-        for (String groupId : direct) {
-            if (groupId != null && groupId.equals(target)) {
-                return List.of(groupId);
-            }
+    /** Single multi-target BFS finding the shortest path to each configured group. */
+    private Map<String, List<String>> pathsTo(UserManager userManager, List<String> direct,
+            Set<String> targets, Map<String, List<String>> ancestorCache) {
+        Map<String, List<String>> found = new HashMap<>();
+        if (targets.isEmpty() || direct.isEmpty()) {
+            return found;
         }
-        // BFS over cached parent groups, keeping the visited set so a cycle cannot hang the walk.
         java.util.ArrayDeque<List<String>> queue = new java.util.ArrayDeque<>();
         Set<String> seen = new HashSet<>();
         for (String groupId : direct) {
-            if (groupId != null && seen.add(groupId)) {
+            if (groupId == null) {
+                continue;
+            }
+            if (targets.contains(groupId)) {
+                found.putIfAbsent(groupId, List.of(groupId));
+            }
+            if (seen.add(groupId)) {
                 queue.add(List.of(groupId));
             }
         }
-        while (!queue.isEmpty()) {
+        while (!queue.isEmpty() && found.size() < targets.size()) {
             List<String> path = queue.removeFirst();
             String current = path.get(path.size() - 1);
             for (String parent : directParents(userManager, current, ancestorCache)) {
-                if (parent.equals(target)) {
+                if (targets.contains(parent) && !found.containsKey(parent)) {
                     List<String> next = new ArrayList<>(path);
                     next.add(parent);
-                    return List.copyOf(next);
+                    found.put(parent, List.copyOf(next));
                 }
                 if (seen.add(parent)) {
                     List<String> next = new ArrayList<>(path);
@@ -520,7 +526,7 @@ public class RoleResolver {
                 }
             }
         }
-        return List.of();
+        return found;
     }
 
             /** Direct parent group ids for one group, cached per export to avoid repeated UserManager reads. */
@@ -656,6 +662,9 @@ public class RoleResolver {
         return false;
     }
 
+    private static final java.util.regex.Pattern CONTROL_CHARS =
+            java.util.regex.Pattern.compile("[\\p{Cntrl}]");
+
     /**
      * A user id safe to put in a log line.
      *
@@ -667,7 +676,7 @@ public class RoleResolver {
         if (userId == null) {
             return "unknown";
         }
-        String cleaned = userId.replaceAll("[\\p{Cntrl}]", "");
+        String cleaned = CONTROL_CHARS.matcher(userId).replaceAll("");
         return cleaned.length() <= 120 ? cleaned : cleaned.substring(0, 120) + "…";
     }
 }

@@ -22,9 +22,11 @@ cd ui.frontend && npm run typecheck && npm run test:coverage && npm run e2e:mock
 
 ## What must pass
 
-CI (`.github/workflows/sonarcloud.yml`) runs the Maven `verify` lifecycle with Sonar analysis on pull
-requests and manual dispatches (merges to `main` do not trigger it), and uploads the installable
-`all` package as an artifact. That gate covers:
+CI (`.github/workflows/sonarcloud.yml`) runs two distinct jobs: `pr-gate` executes the Maven `verify`
+lifecycle (with no OIDC token and no `sonar:sonar` upload — an intentional boundary so untrusted fork
+PRs cannot obtain OIDC credentials) on pull requests and uploads the installable `all` package as an
+artifact; `main-analysis` runs SonarCloud OIDC analysis only on manual `workflow_dispatch` against
+`main`. Merges to `main` do not trigger either job automatically. The `pr-gate` job covers:
 
 - Java 21 bytecode compilation (the enforcer accepts JDK 21+; CI runs JDK 25 and
   `.cloudmanager/java-version` pins the pipeline JDK to 21 — see
@@ -167,7 +169,7 @@ entries; fill it in rather than deleting the sections.
 - Dispatcher fragment changes (`docs/dispatcher/`) need an explicit note: customers copy that
   fragment into their own dispatcher configuration; it is not in the `all` package.
 
-CI on a pull request runs `sonarcloud.yml` and `e2e-mock.yml` (see [What must pass](#what-must-pass)).
+CI on a pull request runs `sonarcloud.yml` (`pr-gate`, no Sonar upload) and `e2e-mock.yml` (see [What must pass](#what-must-pass)). Run `bash scripts/sonar-local.sh --no-start` locally or dispatch `main-analysis` on `main` for Sonar analysis.
 `.github/workflows/release.yml` is manual (`workflow_dispatch` with the required `bump` input and the
 `github_release` / `maven_central` checkboxes; at least one publish target is required, and Central
 auto-publishes when selected and credentials exist); `.github/workflows/beta.yml` cuts branch

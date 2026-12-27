@@ -728,13 +728,119 @@ class QuarantineStoreTest {
         when(created.getProperty("ajm:redriveRequestId")).thenReturn("req-scan");
         when(created.getProperty("ajm:redriveQuarantineId")).thenReturn(id);
         when(jobManager.getJob(anyString(), any())).thenThrow(new IllegalStateException("no filter"));
-        when(jobManager.findJobs(any(), anyString(), anyLong(), any()))
+        when(jobManager.findJobs(eq(JobManager.QueryType.ALL), anyString(), anyLong(), any()))
+                .thenReturn(List.of());
+        when(jobManager.findJobs(eq(JobManager.QueryType.HISTORY), anyString(), anyLong(), any()))
                 .thenReturn(List.of(created));
 
         JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-scan");
 
         assertEquals("REDRIVEN", response.outcome());
         assertEquals("job-2", response.jobId());
+        verify(jobManager).findJobs(eq(JobManager.QueryType.ALL), eq("com/acme/import"), anyLong(), any());
+        verify(jobManager).findJobs(eq(JobManager.QueryType.HISTORY), eq("com/acme/import"), anyLong(), any());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void cappedPrimaryScansRecoverFromAPerStateWindow() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-state",
+                "status", "IN_PROGRESS", "quarantineId", id,
+                "created", Date.from(Instant.now().minusSeconds(300)));
+        Job unrelated = mock(Job.class);
+        when(unrelated.getId()).thenReturn("other-job");
+        List<Job> capped = java.util.Collections.nCopies(1000, unrelated);
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn("job-2");
+        when(created.getProperty("ajm:redriveRequestId")).thenReturn("req-state");
+        when(created.getProperty("ajm:redriveQuarantineId")).thenReturn(id);
+        when(jobManager.getJob(anyString(), any())).thenReturn(null);
+        when(jobManager.findJobs(eq(JobManager.QueryType.ALL), anyString(), anyLong(), any()))
+                .thenReturn(capped);
+        when(jobManager.findJobs(eq(JobManager.QueryType.HISTORY), anyString(), anyLong(), any()))
+                .thenReturn(capped);
+        when(jobManager.findJobs(eq(JobManager.QueryType.ERROR), anyString(), anyLong(), any()))
+                .thenReturn(List.of(created));
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-state");
+
+        assertEquals("REDRIVEN", response.outcome());
+        assertEquals("job-2", response.jobId());
+        verify(jobManager).findJobs(eq(JobManager.QueryType.ERROR), eq("com/acme/import"), anyLong(), any());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void cappedPrimaryWithCleanFallbackConcludesAbsenceAndCreatesTheJob() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-clean",
+                "status", "IN_PROGRESS", "quarantineId", id,
+                "created", Date.from(Instant.now().minusSeconds(300)));
+        Job unrelated = mock(Job.class);
+        when(unrelated.getId()).thenReturn("other-job");
+        List<Job> capped = java.util.Collections.nCopies(1000, unrelated);
+        when(jobManager.getJob(anyString(), any())).thenReturn(null);
+        when(jobManager.findJobs(any(JobManager.QueryType.class), anyString(), anyLong(), any()))
+                .thenAnswer(invocation -> {
+                    JobManager.QueryType type = invocation.getArgument(0);
+                    return type == JobManager.QueryType.ALL
+                            || type == JobManager.QueryType.HISTORY ? capped : List.of();
+                });
+        stubCreateJob("com/acme/import", "job-2");
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-clean");
+
+        assertEquals("REDRIVEN", response.outcome());
+        assertEquals("job-2", response.jobId());
+        verify(jobManager).createJob("com/acme/import");
+    }
+
+    @Test
+    void aThrowingRecoveryScanRefusesRedriveWithoutCreatingADuplicate() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-fail",
+                "status", "IN_PROGRESS", "quarantineId", id,
+                "created", Date.from(Instant.now().minusSeconds(300)));
+        when(jobManager.getJob(anyString(), any())).thenReturn(null);
+        when(jobManager.findJobs(any(JobManager.QueryType.class), anyString(), anyLong(), any()))
+                .thenThrow(new IllegalStateException("repository unavailable"));
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> service.redrive(id, "admin", "req-fail"));
+
+        assertEquals(503, error.status());
+        assertEquals("REQUEST_RECOVERY_INCOMPLETE", error.code());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void aCappedFallbackRecoveryScanRefusesRedriveWithoutCreatingADuplicate() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-cap",
+                "status", "IN_PROGRESS", "quarantineId", id,
+                "created", Date.from(Instant.now().minusSeconds(300)));
+        Job unrelated = mock(Job.class);
+        when(unrelated.getId()).thenReturn("other-job");
+        List<Job> capped = java.util.Collections.nCopies(1000, unrelated);
+        when(jobManager.getJob(anyString(), any())).thenReturn(null);
+        when(jobManager.findJobs(any(JobManager.QueryType.class), anyString(), anyLong(), any()))
+                .thenAnswer(invocation -> {
+                    JobManager.QueryType type = invocation.getArgument(0);
+                    return type == JobManager.QueryType.ALL
+                            || type == JobManager.QueryType.HISTORY
+                            || type == JobManager.QueryType.ERROR ? capped : List.of();
+                });
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> service.redrive(id, "admin", "req-cap"));
+
+        assertEquals(503, error.status());
+        assertEquals("REQUEST_RECOVERY_INCOMPLETE", error.code());
         verify(jobManager, never()).createJob(anyString());
     }
 

@@ -44,6 +44,12 @@ $include "./ajm_filters.any"
    custom page root and its `jcr:content/api` and `_jcr_content/api` subtrees, for example:
    `/9007 { /type "deny" /path "/content/acme/jobs/dashboard*" }`.
 
+> **Proxied clientlibs note:** Because `jobmanager-dashboard` sets `allowProxy=true`, static JS/CSS
+> bundles are served under `/etc.clientlibs/aem-job-manager*`. The default `ajm_filters.any` does
+> not deny that path so author proxies keep working; while no job data is exposed there, the bundle
+> does contain internal API paths and refusal codes. If you want the entire console footprint denied
+> at the edge, add `/9008 { /type "deny" /path "/etc.clientlibs/aem-job-manager*" }`.
+
 ## How to verify it
 
 From a network that reaches the tier where the console is installed (no AEM session, no VPN), run

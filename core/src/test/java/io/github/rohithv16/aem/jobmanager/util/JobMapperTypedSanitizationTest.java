@@ -123,6 +123,80 @@ class JobMapperTypedSanitizationTest {
     }
 
     @Test
+    void nestedNonStringLeavesAndKeysAreScrubbedBeforeSerialization() throws Exception {
+        Object custom = new Object() {
+            @Override
+            public String toString() {
+                return "token=topsecret";
+            }
+        };
+        Number customNumber = new Number() {
+            @Override
+            public int intValue() {
+                return 0;
+            }
+
+            @Override
+            public long longValue() {
+                return 0L;
+            }
+
+            @Override
+            public float floatValue() {
+                return 0F;
+            }
+
+            @Override
+            public double doubleValue() {
+                return 0D;
+            }
+
+            @Override
+            public String toString() {
+                return "password=numsecret";
+            }
+        };
+        Map<Object, Object> weird = new LinkedHashMap<>();
+        weird.put(new StringBuilder("password=keysecret"), "value");
+        Map<Object, Object> bareKey = new LinkedHashMap<>();
+        bareKey.put(new StringBuilder("password"), "barekeysecret");
+        Map<Object, Object> collision = new LinkedHashMap<>();
+        collision.put("password", "duplicate-secret");
+        collision.put(new StringBuilder("password"), "other-secret");
+        Map<String, Object> stringKeys = new LinkedHashMap<>();
+        stringKeys.put("password=string-key-secret", "v");
+        stringKeys.put("Bearer bearer-key-secret", "v");
+        Map<String, Object> nested = new LinkedHashMap<>();
+        nested.put("builder", new StringBuilder("password=hunter2"));
+        nested.put("custom", custom);
+        nested.put("customNumber", customNumber);
+        nested.put("weird", weird);
+        nested.put("bareKey", bareKey);
+        nested.put("collision", collision);
+        nested.put("stringKeys", stringKeys);
+        nested.put("items", List.of(new StringBuilder("password=hunter2"), custom,
+                new Object[] {new StringBuilder("token=topsecret")}));
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("payload", nested);
+
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 32_768, List.of());
+        String json = Json.MAPPER.writeValueAsString(sanitized.properties());
+
+        assertFalse(json.contains("hunter2"));
+        assertFalse(json.contains("topsecret"));
+        assertFalse(json.contains("numsecret"));
+        assertFalse(json.contains("keysecret"));
+        assertFalse(json.contains("barekeysecret"));
+        assertFalse(json.contains("duplicate-secret"));
+        assertFalse(json.contains("other-secret"));
+        assertFalse(json.contains("string-key-secret"));
+        assertFalse(json.contains("bearer-key-secret"));
+        assertTrue(json.contains("password=[redacted]"));
+        assertTrue(json.contains("token=[redacted]"));
+        assertTrue(json.contains("Bearer [redacted]"));
+    }
+
+    @Test
     void nestedMapsCollectionsAndArraysAreScrubbed() {
         Map<String, Object> nested = new LinkedHashMap<>();
         nested.put("password", "hunter2");
@@ -185,7 +259,7 @@ class JobMapperTypedSanitizationTest {
         source.put("first", "value");
         source.put("second", "value");
 
-        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 10, List.of());
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 17, List.of());
 
         assertEquals(Map.of("first", "value"), sanitized.properties());
         assertTrue(sanitized.omitted());
@@ -256,6 +330,101 @@ class JobMapperTypedSanitizationTest {
         assertTrue(Json.MAPPER.writeValueAsString(sanitized.properties())
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 400);
 }
+
+    @Test
+    void aStringOneCharacterOverTheLimitIsMarkedOmitted() {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("value", "x".repeat(4_000) + "y");
+
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 10_000, List.of());
+
+        assertTrue(sanitized.omitted());
+        assertEquals(4_001, ((String) sanitized.properties().get("value")).length());
+    }
+
+    @Test
+    void topLevelEscapedStringsCountTheirJsonEscapingAgainstTheBudget() throws Exception {
+        Map<String, Object> source = new LinkedHashMap<>();
+        for (int index = 0; index < 8; index++) {
+            source.put("p" + index, "\u0001".repeat(4_000));
+        }
+
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 32_768, List.of());
+
+        assertTrue(sanitized.omitted());
+        assertTrue(Json.MAPPER.writeValueAsString(sanitized.properties())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 32_768);
+    }
+
+    @Test
+    void nonFiniteNumbersUseTheirJsonQuotedSize() throws Exception {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("a", Double.NaN);
+        source.put("b", Double.NaN);
+
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 11, List.of());
+
+        assertTrue(sanitized.omitted());
+        assertTrue(Json.MAPPER.writeValueAsString(sanitized.properties())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 11);
+    }
+
+    @Test
+    void customObjectsAndCharactersUseEscapedContentSizing() throws Exception {
+        Object controlHeavy = new Object() {
+            @Override
+            public String toString() {
+                return "\u0001".repeat(4_000);
+            }
+        };
+        Map<String, Object> source = new LinkedHashMap<>();
+        for (int index = 0; index < 8; index++) {
+            source.put("p" + index, controlHeavy);
+        }
+
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 32_768, List.of());
+        assertTrue(sanitized.omitted());
+        assertTrue(Json.MAPPER.writeValueAsString(sanitized.properties())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 32_768);
+
+        Map<String, Object> characters = new LinkedHashMap<>();
+        for (int index = 0; index < 20; index++) {
+            characters.put("c" + index, '\u0001');
+        }
+        JobMapper.TypedSanitized charSanitized =
+                JobMapper.sanitizeTyped(characters, 100, List.of());
+        assertTrue(charSanitized.omitted());
+        assertTrue(charSanitized.properties().size() < 20);
+    }
+
+    @Test
+    void aTruncatedCustomObjectMarksOmitted() {
+        Object custom = new Object() {
+            @Override
+            public String toString() {
+                return "x".repeat(5_000);
+            }
+        };
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("value", custom);
+
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 10_000, List.of());
+
+        assertTrue(sanitized.omitted());
+        assertEquals(4_001, ((String) sanitized.properties().get("value")).length());
+    }
+
+    @Test
+    void theBudgetCountsJsonEscapingSoQuotedStringsCannotBypassIt() throws Exception {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("items", List.of("\"".repeat(4000), "\"".repeat(4000)));
+
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 10_000, List.of());
+
+        assertTrue(sanitized.omitted());
+        assertTrue(Json.MAPPER.writeValueAsString(sanitized.properties())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 10_000);
+    }
 
     @Test
     void aHugeArrayIsCappedBeforeAllocationAndMarkedOmitted() {

@@ -347,29 +347,33 @@ public class ElevationServiceImpl implements ElevationService {
             return false;
         }
         try {
-            Resource node = resolver.getResource(path(state.userId()));
-            if (node == null || !belongsTo(node, state.userId())) {
-                return false;
-            }
-            ValueMap values = node.getValueMap();
-            if (values.get(KEY_REVOKED_AT, java.util.Date.class) != null) {
-                return false;
-            }
-            java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
-            if (expiresAt == null || expiresAt.toInstant().isAfter(clock.instant())) {
-                return false;
-            }
-            String storedId = values.get("id", String.class);
-            if (!java.util.Objects.equals(state.id(), storedId)) {
-                // A newer grant replaced the lapsed one; never clear a live window.
-                return false;
-            }
-            clearRecord(node);
-            resolver.commit();
             synchronized (cacheLockFor(state.userId())) {
+                // Refresh after acquiring the lock so a grant committed after this resolver was
+                // opened is visible. JCR has no property CAS, so a concurrent grant can still race
+                // the read-to-commit window.
+                ClaimService.refreshQuietly(resolver);
+                Resource node = resolver.getResource(path(state.userId()));
+                if (node == null || !belongsTo(node, state.userId())) {
+                    return false;
+                }
+                ValueMap values = node.getValueMap();
+                if (values.get(KEY_REVOKED_AT, java.util.Date.class) != null) {
+                    return false;
+                }
+                java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
+                if (expiresAt == null || expiresAt.toInstant().isAfter(clock.instant())) {
+                    return false;
+                }
+                String storedId = values.get("id", String.class);
+                if (!java.util.Objects.equals(state.id(), storedId)) {
+                    // A newer grant replaced the lapsed one; never clear a live window.
+                    return false;
+                }
+                clearRecord(node);
+                resolver.commit();
                 remember(state.userId(), null);
+                return true;
             }
-            return true;
         } catch (PersistenceException exception) {
             resolver.revert();
             LOG.warn("Unable to clear the lapsed elevation for {}", state.userId(), exception);
@@ -381,6 +385,7 @@ public class ElevationServiceImpl implements ElevationService {
 
     @Override
     public int clearRevoked() {
+        int cleared = 0;
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return 0;
@@ -390,7 +395,7 @@ public class ElevationServiceImpl implements ElevationService {
             if (store == null) {
                 return 0;
             }
-            List<String> cleared = new ArrayList<>();
+            List<String> owners = new ArrayList<>();
             for (Resource node : store.getChildren()) {
                 ValueMap values = node.getValueMap();
                 String owner = values.get(KEY_USER_ID, String.class);
@@ -398,23 +403,29 @@ public class ElevationServiceImpl implements ElevationService {
                         || values.get(KEY_REVOKED_AT, java.util.Date.class) == null) {
                     continue;
                 }
-                clearRecord(node);
-                cleared.add(owner);
+                owners.add(owner);
             }
-            if (cleared.isEmpty()) {
-                return 0;
-            }
-            resolver.commit();
-            for (String owner : cleared) {
+            for (String owner : owners) {
                 synchronized (cacheLockFor(owner)) {
+                    // The initial child scan may predate a new grant; refresh under the lock before
+                    // re-reading. JCR has no property CAS, so the read-to-commit window remains.
+                    ClaimService.refreshQuietly(resolver);
+                    Resource node = resolver.getResource(path(owner));
+                    if (node == null || !belongsTo(node, owner)
+                            || node.getValueMap().get(KEY_REVOKED_AT, java.util.Date.class) == null) {
+                        continue;
+                    }
+                    clearRecord(node);
+                    resolver.commit();
                     remember(owner, null);
+                    cleared++;
                 }
             }
-            return cleared.size();
+            return cleared;
         } catch (PersistenceException exception) {
             resolver.revert();
             LOG.warn("Unable to clear the revoked elevation records", exception);
-            return 0;
+            return cleared;
         } finally {
             resolver.close();
         }

@@ -54,13 +54,21 @@ compiles against `aem-sdk-api` 2026.3 so newer SDKs resolve upward).
 
 ### Local AEM SDK: one command
 
-With a local AEM SDK author instance running on `http://localhost:4502` (`admin:admin`):
+With a local AEM SDK author instance running on `http://localhost:4502` (`admin:admin`), run from a
+clone (recommended so you can inspect the script before executing it):
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/RohithV16/aem-job-manager/main/scripts/install-job-manager-package.sh | bash
+./scripts/install-job-manager-package.sh
 ```
 
-Or from a clone: `./scripts/install-job-manager-package.sh`.
+If you do not have a clone, download the script from a tagged release and inspect it before running
+it (avoid piping mutable `main` directly into `bash`):
+
+```bash
+curl -sSLO https://raw.githubusercontent.com/RohithV16/aem-job-manager/v1.1.5/scripts/install-job-manager-package.sh
+less install-job-manager-package.sh
+bash install-job-manager-package.sh
+```
 
 The script installs the latest GitHub Release `aem-job-manager.all-<version>.zip` on
 `http://localhost:4502` (`admin:admin`), confirms Package Manager reports the version as installed,

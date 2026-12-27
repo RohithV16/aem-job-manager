@@ -13,6 +13,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -78,7 +79,7 @@ class JobLineageTest {
         candidates.add(match);
         when(jobManager.getJob(any(), anyMap())).thenReturn(null);
         when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenReturn(null);
-        when(jobManager.findJobs(eq(JobManager.QueryType.SUCCEEDED), anyString(), anyLong(), any()))
+        when(jobManager.findJobs(eq(JobManager.QueryType.HISTORY), anyString(), anyLong(), any()))
                 .thenReturn(candidates);
         when(other.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("someone-else");
         when(match.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("job-1");
@@ -122,10 +123,8 @@ class JobLineageTest {
 
         assertNull(lineage(jobManager).cloneOf(job("job-1", "com/acme/x")));
 
-        assertEquals(List.of(JobManager.QueryType.ALL, JobManager.QueryType.SUCCEEDED,
-                JobManager.QueryType.ERROR, JobManager.QueryType.STOPPED,
-                JobManager.QueryType.GIVEN_UP, JobManager.QueryType.DROPPED), asked,
-                "a clone can be in any terminal state, and the scan must stay bounded");
+        assertEquals(List.of(JobManager.QueryType.ALL, JobManager.QueryType.HISTORY), asked,
+                "ALL + HISTORY covers every live and terminal state in two bounded scans");
     }
 
     @Test
@@ -143,6 +142,67 @@ class JobLineageTest {
         when(match.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("job-1");
 
         assertSame(match, lineage(jobManager).cloneOf(original));
+    }
+
+    @Test
+    void aCappedPrimaryScanFallsBackToPerStateWindows() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        List<Job> capped = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            capped.add(job("other-" + i, "com/acme/x"));
+        }
+        Job match = job("clone-1", "com/acme/x");
+        when(match.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("job-1");
+        List<JobManager.QueryType> asked = new ArrayList<>();
+        when(jobManager.getJob(any(), anyMap())).thenReturn(null);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenAnswer(invocation -> {
+            JobManager.QueryType type = invocation.getArgument(0);
+            asked.add(type);
+            if (type == JobManager.QueryType.ALL || type == JobManager.QueryType.HISTORY) {
+                return capped;
+            }
+            return type == JobManager.QueryType.ERROR ? List.of(match) : List.of();
+        });
+
+        assertSame(match, lineage(jobManager).cloneOfFresh(original));
+        assertTrue(asked.contains(JobManager.QueryType.ERROR));
+    }
+
+    @Test
+    void aCappedPrimaryScanWithCleanStateWindowsCanConcludeNoClone() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        List<Job> capped = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            capped.add(job("other-" + i, "com/acme/x"));
+        }
+        List<JobManager.QueryType> asked = new ArrayList<>();
+        when(jobManager.getJob(any(), anyMap())).thenReturn(null);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenAnswer(invocation -> {
+            JobManager.QueryType type = invocation.getArgument(0);
+            asked.add(type);
+            return type == JobManager.QueryType.ALL || type == JobManager.QueryType.HISTORY
+                    ? capped : List.of();
+        });
+
+        assertNull(lineage(jobManager).cloneOfFresh(original));
+        assertTrue(asked.contains(JobManager.QueryType.ERROR));
+    }
+
+    @Test
+    void aFreshGuardFailsClosedWhenAScanThrows() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        when(jobManager.getJob(any(), anyMap())).thenReturn(null);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any()))
+                .thenThrow(new IllegalStateException("repository unavailable"));
+        JobLineage lineage = lineage(jobManager);
+
+        assertNull(lineage.cloneOf(original), "a display lookup stays best-effort");
+        org.junit.jupiter.api.Assertions.assertThrows(JobLineage.LookupIncompleteException.class,
+                () -> lineage.cloneOfFresh(original),
+                "a requeue guard must not create a duplicate when the scan could not run");
     }
 
     @Test

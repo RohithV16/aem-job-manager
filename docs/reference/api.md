@@ -74,9 +74,11 @@ Errors use:
 ```
 
 A caller who cannot read the page resources gets a container-level `403`/`404` before any model or
-servlet runs; an anonymous request gets `401` from the Sling authenticator. Per-user rate limits are 60 requests/minute for all console API reads (`GET`/`HEAD`/`OPTIONS`) and
-30/minute each for exports and writes; exceeding one answers `429 TOO_MANY_REQUESTS` with a
-`Retry-After` header giving the remaining window seconds (1–60, 60 as fallback).
+servlet runs; an anonymous request gets `401` from the Sling authenticator. Per-user rate limits (in-memory per JVM/pod via `WeakHashMap`, not distributed across cluster nodes
+and not a substitute for edge/WAF throttling) are 60 requests/minute for all console API reads
+(`GET`/`HEAD`/`OPTIONS`) and 30/minute each for exports and writes; exceeding one answers
+`429 TOO_MANY_REQUESTS` with a `Retry-After` header giving the remaining window seconds (1–60, 60 as
+fallback).
 
 ## `GET …/api/meta.model.json`
 
@@ -85,7 +87,7 @@ Returns everything the shell needs before its first query:
 ```json
 {
   "title": "Jobs",
-  "version": "1.1.4-SNAPSHOT",
+  "version": "1.1.6-SNAPSHOT",
   "instanceId": "fb85589d-...",
   "generatedAt": "2026-12-10T01:12:46Z",
   "csrfTokenUrl": "/libs/granite/csrf/token.json",
@@ -182,7 +184,7 @@ console `PASS`; a console `WARN` or `UNKNOWN` (no check could decide) yields `20
 
 ```json
 {
-  "status": "UP", "version": "1.1.4-SNAPSHOT", "instanceId": "fb85589d-...",
+  "status": "UP", "version": "1.1.6-SNAPSHOT", "instanceId": "fb85589d-...",
   "jobManagerAvailable": true, "uptimeMs": 2587141,
   "environment": { "label": "Prod EU",
                    "configured": true, "unresolved": false, "detail": "..." },
@@ -426,7 +428,8 @@ is `TIER_READ_ONLY`, `READ_ONLY`, `ROLE_TOO_LOW` or `ACTION_DISABLED`, and a per
 the code in `results[].reason`. An out-of-scope job is reported as `NOT_FOUND` (with no `previousState`) by
 apply, dry-run plans and `GET …/api/explain`, the same answer as a missing job, so those endpoints
 cannot be used to probe another team's jobs. `TOPIC_NOT_PERMITTED` is not returned by those
-endpoints; it is the `403` from the trigger and quarantine-redrive topic guards (and can remain an
+endpoints; it is the `403` from the trigger topic guard (quarantine redrive checks topic scope
+first and returns `404 NOT_FOUND` for out-of-scope records, and `TOPIC_NOT_PERMITTED` can remain an
 internal policy affordance code).
 
 ### Requeue lineage
@@ -472,8 +475,7 @@ explanation would describe a queue it is no longer in. `REQUEUE` into a suspende
 Every job also carries `site`, `owner` and `slaBreached`. They are annotations resolved from
 `/conf/aem-job-manager/ownership`; they never gate an action. `owner` is `Platform` for an
 out-of-the-box Sling topic that no rule claims, and null for an application topic nobody owns.
-`slaBreached` is true only when the owner published `slaMinutes` and the job has been running (or
-ran) longer than that. Nested ownership prefixes are a valid hierarchy (the longest prefix wins);
+`slaBreached` is true only when the owner published `slaMinutes` and the elapsed time from `created` to `finished` (or now while active/queued, so queue wait counts) exceeds that. Nested ownership prefixes are a valid hierarchy (the longest prefix wins);
 only equal-specificity claims are reported as a conflict.
 
 ## `GET …/api/list.csv`
@@ -483,8 +485,7 @@ same filters as `list.model.json` except `cursor` and `includeDetails`, and is c
 `maxExportRows`. `X-Jobs-Returned` and
 `X-Jobs-Available` report the export counts, and `X-Jobs-Truncated` is always present: `true` when the
 Sling scan window was capped (`pagination.truncated`) or the export hit the row cap
-(`available > returned`), `false` for a complete export. An export records an `EXPORT` audit event
-when `auditExports` is enabled. The CSV carries no job properties, so redaction does not change it.
+(`available > returned`), `false` for a complete export. An export always records an `EXPORT` audit event (`auditExports` is fixed on in this build). The CSV carries no job properties, so redaction does not change it.
 Columns:
 
 ```text
@@ -568,8 +569,7 @@ so a partial file can be detected. Columns are
 `created,action,user,role,jobId,topic,outcome,message,remoteIp,durationMs,environment,authenticatedAs,effectiveUser`
 — the two identity fields are appended after the existing columns so ordinary and impersonated
 exports stay attributable without parsing `user`. Exports neutralize spreadsheet formulas and line
-breaks (including both identity columns), and record an `EXPORT` audit event when `auditExports` is
-enabled.
+breaks (including both identity columns), and always record an `EXPORT` audit event (`auditExports` is fixed on in this build).
 
 If the audit store cannot be read, `audit.model.json` and `audit.csv` answer
 `503 AUDIT_UNAVAILABLE` rather than an empty page.
@@ -821,14 +821,18 @@ without skipping the other retention sweeps).
   `ajm:requeuedFrom` lineage, audited `REDRIVE` as `INTENT` then `REDRIVEN` on success (`ERROR` if
   creation fails; a refused record is audited only as `REFUSED` with no `INTENT` row). `reason` is required when
   `requireReason` is true, and the call is refused in read-only mode, for a
-  viewer, for an out-of-the-box topic when `allowOotbOperations=false`, for a topic outside the
-  caller's `topicOperatorGroups` scope (`403 TOPIC_NOT_PERMITTED`), and when the action policy does
+  viewer, for a topic outside the caller's `topicOperatorGroups` scope (enforced first inside
+  `impl.read(id, capabilities)`, returning `404 NOT_FOUND` so it does not act as an existence
+  oracle), for an out-of-the-box topic when `allowOotbOperations=false`, and when the action policy
+  does
   not permit requeue (its `allowRequeue` switch is fixed `true` in this build). A record stored with
   redacted or omitted properties answers `200` with `outcome: "REFUSED"` and never creates a job; a
   failed create answers `200` with `outcome: "ERROR"`. If the write-ahead INTENT row cannot be
   recorded the call fails with `503 AUDIT_UNAVAILABLE` and nothing is redriven.
   If the idempotency request store fails while claiming a supplied `requestId`, the call answers
-  `503 REQUEST_STORE_UNAVAILABLE` rather than a `200` `REFUSED` outcome.
+  `503 REQUEST_STORE_UNAVAILABLE` rather than a `200` `REFUSED` outcome. If recovering a stale
+  in-progress claim cannot rule out an earlier redrive because a bounded scan reached its cap or
+  failed, the call answers `503 REQUEST_RECOVERY_INCOMPLETE` and creates nothing.
   The answer is `{quarantineId, jobId, topic, outcome, message}`. Supplying `requestId` makes the
   call idempotent: replaying it for the same record returns the stored outcome, reusing it for
   another record is refused, and a retry after a failed completion write recovers the created job
@@ -853,6 +857,9 @@ without skipping the other retention sweeps).
     "irreversibilityCaveat": "…" }
   ```
 
+  If the post-commit re-read fails (for example the store is transiently unavailable after the
+  redaction committed), the redaction still succeeds and `after` is instead
+  `{ "clearedFields": ["resultMessage","stack","logTail","properties"], "readFailed": true }`.
   Overwriting the property removes the value from the live repository; it does **not** reach a
   repository backup, and it would not reach a JCR version if the node were versionable (the response
   says which applies). `propertiesOmitted` is set so the empty map is not mistaken for "there were
@@ -928,10 +935,12 @@ keys are audit/relay metadata; **parameter values are never written to the audit
 relay**. `503 JOB_CREATE_FAILED` / `503 AUDIT_UNAVAILABLE` leave nothing created; a repeated `requestId`
 with the same payload replays the created job instead of creating a second one (`requestId`
 reused with a different payload is `409 REQUEST_ID_REUSED`; an identical in-flight request is
-`409 REQUEST_IN_PROGRESS`; request-store failures are `503 REQUEST_STORE_UNAVAILABLE`). If the
+`409 REQUEST_IN_PROGRESS`; request-store failures are `503 REQUEST_STORE_UNAVAILABLE`). If a
+stale-claim recovery scan cannot rule out an earlier trigger because a bounded scan reached its cap
+or failed, the request answers `503 REQUEST_RECOVERY_INCOMPLETE` and creates nothing. If the
 completion write fails after the applied marker is stored, a retry recovers the created job from
 that marker. If the applied marker itself cannot be stored, the request is marked `INCOMPLETE` and
-a retry gets `409 REQUEST_IN_PROGRESS`; recovery from the `ajm:triggerRequestId` /
+a retry gets `409 REQUEST_APPLIED_UNRECORDED`; recovery from the `ajm:triggerRequestId` /
 `ajm:triggerFingerprint` lineage only happens after a stale `IN_PROGRESS` claim is reclaimed (120 s).
 Replays do not notify the relay again. Unknown/out-of-catalog topics are `400 UNKNOWN_TOPIC`. The response is
 `{"jobId","topic","replayed","message"}`.
@@ -967,7 +976,7 @@ always sets `X-Queue-Slo-State`, `X-Queue-Board-Stale`, `X-Queue-Board-Age-Ms` a
 `X-Queue-Board-Truncated` (`true` when the board was capped at 64 queues); when the board carries
 notes, `X-Queue-Board-Notes` exposes them joined with `; `, with control characters and newlines
 collapsed to spaces and bounded to 512 characters. A successful `queue.csv` export records an
-`EXPORT` audit event when `auditExports` is enabled; refused or failed requests record none and the
+`EXPORT` audit event (`auditExports` is fixed on in this build); refused or failed requests record none and the
 CSV bytes/error envelopes are unchanged.
 
 The board reuses its cached sample while younger than `staleAfterMs` (`queueBoardStaleAfterSeconds`,
@@ -1070,7 +1079,7 @@ a cross-site write path.
 - List queries are memoized server-side for `queryCacheSeconds`; every response is `no-store`.
 - Auto-refresh is chosen in the header (off / 5 / 10 / 30 / 60 s, default 30 s). While active or
   queued jobs exist the list interval is shortened to at most 5 s; an open non-terminal job detail
-  polls at 5–10 s scaled by the preference, and pinned jobs poll at max(10 s, the preference).
+  polls at 5–10 s scaled by the preference, and pinned jobs poll at max(20 s, the preference).
   Polling pauses while the tab is hidden, and `off` stops list, open-detail and pinned-job polling.
   The queue board is read once per static About visit and has no background polling hook.
 - Actions re-read the job before acting. A stale row returns `CONFLICT` or `NOT_FOUND`, never a

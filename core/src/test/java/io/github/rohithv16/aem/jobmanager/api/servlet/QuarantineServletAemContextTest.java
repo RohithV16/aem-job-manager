@@ -396,6 +396,28 @@ class QuarantineServletAemContextTest {
     }
 
     @Test
+    void aRedactionWhosePostReadFailsStillReportsTheRedactionOutcome() throws Exception {
+        when(quarantine.readForRedaction(anyString()))
+                .thenReturn(quarantineRecord("boom", "stack", "tail"))
+                .thenThrow(new IllegalStateException("store unavailable after commit"));
+        when(quarantine.redact(anyString(), anyString(), anyString())).thenReturn(
+                new JobDtos.RedactionResult(VALID_ID, "admin", "gdpr", List.of("resultMessage", "stack"),
+                        false, true, "versioned", "Redaction cannot be undone.", "2026-12-12T00:00:00Z"));
+
+        MockSlingHttpServletResponse response = post(
+                "{\"id\":\"" + VALID_ID + "\",\"action\":\"redact\",\"reason\":\"gdpr\"}", true);
+
+        assertEquals(200, response.getStatus());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = body(response);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> after = (Map<String, Object>) body.get("after");
+        assertEquals(Boolean.TRUE, after.get("readFailed"));
+        assertEquals(List.of("resultMessage", "stack"), after.get("clearedFields"));
+        assertNotNull(body.get("redaction"));
+    }
+
+    @Test
     void redactionRequiresTheAdministratorRole() throws Exception {
         when(console.capabilities(any())).thenReturn(
                 new JobDtos.Capabilities("operator", true, true, true, false, true, false,

@@ -82,7 +82,12 @@ public class JobManagerSettings {
     private volatile boolean requireReason = true;
     private volatile int minReasonLength = 3;
     private volatile int auditRetentionDays = 90;
-    private volatile String auditRetentionCron = DEFAULT_AUDIT_RETENTION_CRON;
+    private volatile CronSetting auditRetentionCron =
+            new CronSetting(DEFAULT_AUDIT_RETENTION_CRON, true);
+
+    /** One immutable snapshot so cron and validity can never be read half-updated. */
+    private record CronSetting(String value, boolean valid) {
+    }
     // Writes only by default: a page view is not a security event, and one JCR write per view does
     // not scale past a handful of operators.
     private volatile boolean auditReadOperations;
@@ -171,11 +176,13 @@ public class JobManagerSettings {
         allowOotbOperations = config.allowOotbOperations();
         auditRetentionDays = Math.clamp(config.auditRetentionDays(),
                 MIN_AUDIT_RETENTION_DAYS, 3650);
-        auditRetentionCron = trim(config.auditRetentionCron());
-        if (!validCron(auditRetentionCron)) {
+        String cron = trim(config.auditRetentionCron());
+        boolean cronValid = validCron(cron);
+        auditRetentionCron = new CronSetting(cron, cronValid);
+        if (!cronValid) {
             LOG.warn("AEM Job Manager: auditRetentionCron ('{}') is not a valid 6 or 7 field cron "
                     + "expression; the nightly retention job is not scheduled until it is fixed.",
-                    auditRetentionCron);
+                    cron);
         }
         auditReadOperations = config.auditReadOperations();
         elevationTicketPatternRaw = trim(config.elevationTicketPattern());
@@ -620,9 +627,9 @@ public class JobManagerSettings {
     public boolean requireReason() { return requireReason; }
     public int minReasonLength() { return minReasonLength; }
     public int auditRetentionDays() { return auditRetentionDays; }
-    public String auditRetentionCron() { return auditRetentionCron; }
-    /** Derived on read, so a concurrent reader never sees a new cron with an old validity. */
-    public boolean auditRetentionCronValid() { return validCron(auditRetentionCron); }
+    public String auditRetentionCron() { return auditRetentionCron.value(); }
+    /** Read from the same immutable snapshot as {@link #auditRetentionCron()}. */
+    public boolean auditRetentionCronValid() { return auditRetentionCron.valid(); }
     public boolean auditReadOperations() { return auditReadOperations; }
     public boolean auditExports() { return auditExports; }
     public int maxElevationMinutes() { return maxElevationMinutes; }

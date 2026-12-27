@@ -9,7 +9,7 @@ security issue.
 
 | Version | Supported |
 | --- | --- |
-| `1.1.x` (`1.1.3` is the current release) | yes |
+| `1.1.x` (current Maven Central release line) | yes |
 | `1.0.x` and older | no |
 
 Only the `1.1.x` line is supported; fixes are released as a patch on the current minor. `1.0.x`
@@ -39,8 +39,9 @@ something is a vulnerability.
 
 - **Roles come from your groups, never from the package.** Three configuration arrays decide who can
   do what: `viewerGroups` (open the console, list and read jobs), `operatorGroups` (adds stop, retry,
-  requeue) and `adminGroups` (adds remove history and read the audit trail; purging runs only via
-  the nightly `AuditRetentionJobExecutor`). All three ship
+  requeue) and `adminGroups` (adds remove history, shared views management, quarantine
+  triage/redrive/redact, break-glass elevation and reading the audit trail; purging runs only via
+  the nightly `AuditRetentionJobExecutor`; quarantine reads are not audited). All three ship
   empty and the package creates no principals, so a freshly installed console has no group-based
   reader or writer — only the built-in AEM `admin` user (which always holds `ADMIN`) can open the
   console.

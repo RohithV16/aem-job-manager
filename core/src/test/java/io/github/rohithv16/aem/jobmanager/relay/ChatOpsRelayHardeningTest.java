@@ -22,14 +22,17 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.security.cert.X509Certificate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -161,6 +164,118 @@ class ChatOpsRelayHardeningTest {
         assertTrue((Boolean) relay.status().get("slackConfigured"));
         assertTrue((Boolean) relay.status().get("slackConfigured"));
         assertEquals(1, dnsCalls.get(), "/meta must not perform blocking DNS on every read");
+    }
+
+    @Test
+    void ipAddressHostsMatchOnlyIpSanEntries() throws Exception {
+        X509Certificate certificate = mock(X509Certificate.class);
+        when(certificate.getSubjectAlternativeNames())
+                .thenReturn(List.of(List.of(7, "127.0.0.1")));
+        Method matches = ChatOpsRelayImpl.class.getDeclaredMethod(
+                "certificateMatchesHost", X509Certificate.class, String.class);
+        matches.setAccessible(true);
+
+        assertTrue((Boolean) matches.invoke(null, certificate, "127.0.0.1"));
+        assertFalse((Boolean) matches.invoke(null, certificate, "127.0.0.2"));
+
+        X509Certificate dnsOnly = mock(X509Certificate.class);
+        when(dnsOnly.getSubjectAlternativeNames())
+                .thenReturn(List.of(List.of(2, "example.com")));
+        assertFalse((Boolean) matches.invoke(null, dnsOnly, "127.0.0.1"));
+    }
+
+    @Test
+    void parseIpLiteralRejectsNonAddressHostnamesWithoutDns() throws Exception {
+        Method parse = ChatOpsRelayImpl.class.getDeclaredMethod("parseIpLiteral", String.class);
+        parse.setAccessible(true);
+
+        for (String invalid : List.of("1234", "1.2.3.999", "01.2.3.4", "foo:bar", ":::",
+                "::not", "1.2.3.4::", "a:b:1.2.3.4::", "١.٢.٣.٤")) {
+            assertNull(parse.invoke(null, invalid), invalid);
+        }
+        assertEquals(InetAddress.getByName("127.0.0.1"), parse.invoke(null, "127.0.0.1"));
+        assertEquals(InetAddress.getByName("::1"), parse.invoke(null, "[::1]"));
+        assertEquals(InetAddress.getByName("2001:db8::1"), parse.invoke(null, "2001:db8::1"));
+        assertEquals(InetAddress.getByName("::ffff:192.0.2.1"),
+                parse.invoke(null, "::ffff:192.0.2.1"));
+        assertEquals(InetAddress.getByName("::1.2.3.4"), parse.invoke(null, "::1.2.3.4"));
+        assertEquals(InetAddress.getByName("fe80::1.2.3.4"),
+                parse.invoke(null, "fe80::1.2.3.4"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void releaseSlotRemovesTheCallersExactToken() throws Exception {
+        Method reserve = ChatOpsRelayImpl.class.getDeclaredMethod(
+                "reserveSlot", ChatOpsRelay.Category.class);
+        Method release = ChatOpsRelayImpl.class.getDeclaredMethod(
+                "releaseSlot", ChatOpsRelay.Category.class, Long.class);
+        reserve.setAccessible(true);
+        release.setAccessible(true);
+        Long first = (Long) reserve.invoke(relay, ChatOpsRelay.Category.OPERATION);
+        Long second = (Long) reserve.invoke(relay, ChatOpsRelay.Category.OPERATION);
+
+        release.invoke(relay, ChatOpsRelay.Category.OPERATION, first);
+
+        Field stamps = ChatOpsRelayImpl.class.getDeclaredField("stamps");
+        stamps.setAccessible(true);
+        Deque<Long> remaining = (Deque<Long>) stamps.get(relay);
+        assertFalse(remaining.contains(first), "the released token is gone");
+        assertTrue(remaining.contains(second), "an interleaved reservation is kept");
+    }
+
+    @Test
+    void deactivateDrainsTheEmailPoolAndRefusesLaterNotifications() throws Exception {
+        relay.activate();
+        MessageGatewayService mailer = mock(MessageGatewayService.class);
+        MessageGateway<MultiPartEmail> gateway = mock(MessageGateway.class);
+        CountDownLatch emailStarted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            emailStarted.countDown();
+            release.await(5, TimeUnit.SECONDS);
+            return null;
+        }).when(gateway).send(any());
+        when(mailer.getGateway(MultiPartEmail.class)).thenReturn(gateway);
+        set("mailer", mailer);
+        when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com"));
+        when(settings.relayTimeoutMs()).thenReturn(5000);
+
+        assertEquals(ChatOpsRelay.Outcome.QUEUED,
+                relay.afterOperation(operation("first")).outcome());
+        assertTrue(emailStarted.await(2, TimeUnit.SECONDS));
+        Thread stopper = new Thread(relay::deactivate);
+        stopper.start();
+        Field flag = ChatOpsRelayImpl.class.getDeclaredField("deactivated");
+        flag.setAccessible(true);
+        long deadline = System.currentTimeMillis() + 2_000L;
+        while (!(Boolean) flag.get(relay) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        ChatOpsRelay.Delivery late = relay.afterOperation(operation("late"));
+        release.countDown();
+        stopper.join(3_000L);
+
+        assertEquals(ChatOpsRelay.Outcome.FAILED, late.outcome());
+        assertTrue(late.detail().contains("shutting down"), late.detail());
+        assertEquals(9, late.remaining(), "the refused send must not consume a slot");
+        assertFalse(stopper.isAlive());
+    }
+
+    @Test
+    void aNotificationAfterDeactivateIsRefusedBeforeReservingASlot() throws Exception {
+        relay.allowPrivateHostsForTests(true);
+        when(settings.relaySlackWebhookUrl()).thenReturn(
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/hook");
+        relay.activate();
+        relay.deactivate();
+
+        ChatOpsRelay.Delivery delivery = relay.afterOperation(operation("after-shutdown"));
+
+        assertEquals(ChatOpsRelay.Outcome.FAILED, delivery.outcome());
+        assertTrue(delivery.detail().contains("shutting down"), delivery.detail());
+        assertEquals(10, delivery.remaining());
+        assertTrue(bodies.isEmpty());
     }
 
     @Test

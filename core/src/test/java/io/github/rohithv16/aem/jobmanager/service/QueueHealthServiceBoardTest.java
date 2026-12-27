@@ -43,6 +43,39 @@ class QueueHealthServiceBoardTest {
     }
 
     @Test
+    void concurrentBoardReadsCoalesceIntoASingleSample() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger samples =
+                new java.util.concurrent.atomic.AtomicInteger();
+        when(jobManager.getQueues()).thenAnswer(invocation -> {
+            samples.incrementAndGet();
+            entered.countDown();
+            release.await(2, java.util.concurrent.TimeUnit.SECONDS);
+            return List.of();
+        });
+        QueueHealthService service = service(jobManager, settings(300_000L));
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<QueueHealthService.Board> first =
+                    pool.submit(service::board);
+            assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
+            java.util.concurrent.Future<QueueHealthService.Board> second =
+                    pool.submit(service::board);
+            Thread.sleep(100);
+            release.countDown();
+            first.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            second.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(1, samples.get(), "the second reader must reuse the in-flight sample");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void aSampleAfterAJobManagerFailureRecordsTheUnknownBoard() throws Exception {
         JobManager jobManager = mock(JobManager.class);
         when(jobManager.getQueues()).thenThrow(new IllegalStateException("job manager sleeping"));

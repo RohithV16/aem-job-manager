@@ -169,6 +169,9 @@ list exporter returns the same data only with `includeDetails=true`; otherwise a
   number) so a long non-matching log line cannot cause backtracking in a request.
 - Only synthesized `Step N of M` cards are capped at 40; log-derived cards are not, so a producer
   writing 200 numbered stages gets 200 cards.
+- Before returning lines, `JobMapper` applies a read-time redaction truncation ceiling of
+  `MAX_REDACT_LINE_LENGTH = 8 * 1024` (8,192 UTF-16 characters), appending `…[truncated]` to
+  oversized lines before inline credential scrubbing runs.
 
 ## Related
 

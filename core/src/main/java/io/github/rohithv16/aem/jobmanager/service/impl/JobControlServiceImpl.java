@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
 /**
@@ -82,8 +83,9 @@ public class JobControlServiceImpl implements JobControlService {
             "ALREADY_APPLIED");
     /**
      * STOP_REQUESTED is deliberately NOT in APPLIED: Sling's stopJobById is local to one JVM and
-     * cooperative, so an unacknowledged stop has not been proven and an idempotency marker must
-     * not block a retry. It still carries pending=true for HTTP 202 and cooperative messaging.
+     * cooperative, so an unacknowledged stop has not been proven. The batch requestId still stores
+     * the completed response (operators retry with a new requestId); the outcome carries
+     * pending=true for HTTP 202 and cooperative messaging.
      */
     private static final Set<String> SKIPPED = Set.of(
             OUTCOME_NOT_FOUND, "VANISHED", OUTCOME_FORBIDDEN, "CONFLICT");
@@ -250,21 +252,53 @@ public class JobControlServiceImpl implements JobControlService {
             }
         }
         }
-        ApplyResult result = apply(
-                new ApplySpec(action, jobIds, reason, requestId, owner, alreadyApplied),
-                capabilities, context);
-        if (requestId != null && !result.completed() && !requestStore.complete(requestId, result.response())) {
-            // The batch was applied but its result was not stored. Reporting success would leave an
-            // IN_PROGRESS claim that is later reclaimed and replayed as if nothing had run, so the
-            // claim is marked incomplete and the caller is told to retry. The claim and its per-job
-            // markers are kept: a retry of the same id must skip the jobs that already ran instead of
-            // repeating them. The audit records above already describe what happened.
-            requestStore.markIncomplete(requestId);
-            throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
-                    "The action was applied but its result could not be recorded. Retry with the "
-                            + "same requestId: jobs that already ran will be skipped, not repeated.");
+        AtomicBoolean mutated = new AtomicBoolean();
+        ApplyResult result;
+        try {
+            result = apply(
+                    new ApplySpec(action, jobIds, reason, requestId, owner, alreadyApplied, mutated),
+                    capabilities, context);
+        } catch (RuntimeException exception) {
+            if (requestId != null && !(exception instanceof AppliedProgressUnavailableException)) {
+                // Never delete a claim once something may have been applied: keeping
+                // INCOMPLETE plus the per-job markers is what makes a retry fail closed.
+                boolean abandon = !mutated.get() && alreadyApplied.isEmpty();
+                recordRequestFailureState(requestId, owner, abandon, exception);
+            }
+            throw exception;
+        }
+        if (requestId != null && !result.completed()) {
+            boolean stored;
+            try {
+                if (requestStore instanceof ActionRequestStoreImpl impl && owner != null) {
+                    stored = impl.completeWithMarker(requestId, owner, null, result.response());
+                } else {
+                    stored = requestStore.complete(requestId, result.response());
+                }
+            } catch (RuntimeException exception) {
+                ApiException failure = requestCompletionFailure();
+                failure.addSuppressed(exception);
+                recordRequestFailureState(requestId, owner, false, failure);
+                throw failure;
+            }
+            if (!stored) {
+                // The batch was applied but its result was not stored. Reporting success would leave an
+                // IN_PROGRESS claim that is later reclaimed and replayed as if nothing had run, so the
+                // claim is marked incomplete and the caller is told to retry. The claim and its per-job
+                // markers are kept: a retry of the same id must skip the jobs that already ran instead of
+                // repeating them. The audit records above already describe what happened.
+                ApiException failure = requestCompletionFailure();
+                recordRequestFailureState(requestId, owner, false, failure);
+                throw failure;
+            }
         }
         return result.response();
+    }
+
+    private static ApiException requestCompletionFailure() {
+        return new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                "The action was applied but its result could not be recorded. Retry with the "
+                        + "same requestId: jobs that already ran will be skipped, not repeated.");
     }
 
     private JobDtos.ActionResponse replayOrRefuse(String requestId, String fingerprint) {
@@ -296,7 +330,8 @@ public class JobControlServiceImpl implements JobControlService {
     }
 
     private record ApplySpec(JobActionPolicy.Action action, List<String> jobIds, String reason,
-                             String requestId, String owner, Set<String> alreadyApplied) {
+                             String requestId, String owner, Set<String> alreadyApplied,
+                             AtomicBoolean mutated) {
     }
 
     /** An applied response plus whether its applied marker and result were already committed. */
@@ -310,7 +345,8 @@ public class JobControlServiceImpl implements JobControlService {
             // with the response is not applicable here.
         if (spec.action() == JobActionPolicy.Action.STOP) {
             return new ApplyResult(summarize(stopBatch(spec.jobIds(), spec.reason(), capabilities,
-                    context, spec.requestId(), spec.alreadyApplied())), false);
+                    context, spec.requestId(), spec.alreadyApplied(), spec.owner(),
+                    spec.mutated())), false);
         }
         String jobId = spec.jobIds().get(0);
         JobDtos.ActionOutcome outcome;
@@ -318,9 +354,14 @@ public class JobControlServiceImpl implements JobControlService {
             outcome = alreadyAppliedOutcome(spec.action(), jobId, spec.reason(), context);
         } else {
             outcome = executeOne(spec.action(), jobId, spec.reason(), capabilities,
-                    context);
+                    context, spec.mutated());
         }
         JobDtos.ActionResponse response = summarize(List.of(outcome));
+        if (APPLIED.contains(outcome.outcome())) {
+            // An applied outcome (including an earlier attempt's marker) must never let a marker
+            // failure fall back to abandon(): keep the claim as INCOMPLETE instead.
+            spec.mutated().set(true);
+        }
         if (spec.requestId() != null && APPLIED.contains(outcome.outcome())) {
             // Single-job actions collapse markApplied + complete into one commit so a crash can
                 // never leave the mutation applied with no durable marker.
@@ -330,13 +371,14 @@ public class JobControlServiceImpl implements JobControlService {
                 }
                 // Either the commit failed or our claim was stolen: do not fall back to separate
                 // markApplied/complete writes that could append markers to the winner's claim.
-                requestStore.markIncomplete(spec.requestId());
-                throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                ApiException failure = new AppliedProgressUnavailableException(
                         "The action was applied but its progress could not be recorded, so the "
                                 + "same requestId will not be replayed. Check the job state before "
                                 + "applying the action again with a new requestId.");
+                recordRequestFailureState(spec.requestId(), spec.owner(), false, failure);
+                throw failure;
             }
-            recordAppliedOrFail(spec.requestId(), jobId);
+            recordAppliedOrFail(spec.requestId(), jobId, spec.owner());
         }
         return new ApplyResult(response, false);
     }
@@ -411,15 +453,51 @@ public class JobControlServiceImpl implements JobControlService {
      * batch stops immediately and the request fails with 503 instead of executing more items whose
      * markers would also be missing.
      */
-    private void recordAppliedOrFail(String requestId, String jobId) {
-        if (requestStore.markApplied(requestId, jobId)) {
+    private void recordAppliedOrFail(String requestId, String jobId, String owner) {
+        boolean marked = requestStore instanceof ActionRequestStoreImpl impl && owner != null
+                ? impl.markAppliedOwned(requestId, jobId, owner)
+                : requestStore.markApplied(requestId, jobId);
+        if (marked) {
             return;
         }
-        requestStore.markIncomplete(requestId);
-        throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+        ApiException failure = new AppliedProgressUnavailableException(
                 "The action was applied but its progress could not be recorded, so the same "
                         + "requestId will not be replayed. Check the job state before applying the "
                         + "action again with a new requestId.");
+        recordRequestFailureState(requestId, owner, false, failure);
+        throw failure;
+    }
+
+    /** Marks an applied-progress failure whose INCOMPLETE state was already recorded once. */
+    private static final class AppliedProgressUnavailableException extends ApiException {
+        private AppliedProgressUnavailableException(String message) {
+            super(503, "REQUEST_STORE_UNAVAILABLE", message);
+        }
+    }
+
+    /**
+     * Best-effort status update that never masks the original failure or touches a claim whose
+     * stored owner differs at read time.
+     */
+    private void recordRequestFailureState(String requestId, String owner, boolean abandon,
+                                           RuntimeException original) {
+        try {
+            if (requestStore instanceof ActionRequestStoreImpl impl && owner != null) {
+                if (abandon) {
+                    impl.abandonOwned(requestId, owner);
+                } else {
+                    impl.markIncompleteOwned(requestId, owner);
+                }
+            } else if (abandon) {
+                requestStore.abandon(requestId);
+            } else {
+                requestStore.markIncomplete(requestId);
+            }
+        } catch (RuntimeException updateFailure) {
+            original.addSuppressed(updateFailure);
+            LOG.warn("Unable to record the failure state of action request {}", requestId,
+                    updateFailure);
+        }
     }
 
     /**
@@ -438,7 +516,8 @@ public class JobControlServiceImpl implements JobControlService {
     }
 
     private JobDtos.ActionOutcome executeOne(JobActionPolicy.Action action, String jobId, String reason,
-                                             JobDtos.Capabilities capabilities, AuditContext context) {
+                                             JobDtos.Capabilities capabilities, AuditContext context,
+                                             AtomicBoolean mutated) {
         long started = System.currentTimeMillis();
         Job job = null;
         try {
@@ -449,9 +528,9 @@ public class JobControlServiceImpl implements JobControlService {
             job = prepared.job();
             return switch (action) {
                 case STOP -> throw new IllegalStateException("STOP is executed as a batch.");
-                case RETRY -> retry(job, reason, context, started);
-                case REMOVE -> remove(job, reason, context, started);
-                case REQUEUE -> requeue(job, reason, context, started);
+                case RETRY -> retry(job, reason, context, started, mutated);
+                case REMOVE -> remove(job, reason, context, started, mutated);
+                case REQUEUE -> requeue(job, reason, context, started, mutated);
             };
         } catch (ApiException exception) {
             throw exception;
@@ -529,7 +608,8 @@ public class JobControlServiceImpl implements JobControlService {
     private List<JobDtos.ActionOutcome> stopBatch(List<String> jobIds, String reason,
                                                   JobDtos.Capabilities capabilities,
                                                   AuditContext context, String requestId,
-                                                  Set<String> alreadyApplied) {
+                                                  Set<String> alreadyApplied, String owner,
+                                                  AtomicBoolean mutated) {
         List<JobDtos.ActionOutcome> results =
                 new ArrayList<>(Collections.nCopies(jobIds.size(), (JobDtos.ActionOutcome) null));
         List<PendingStop> pending = new ArrayList<>();
@@ -550,6 +630,7 @@ public class JobControlServiceImpl implements JobControlService {
                         if (remote != null) {
                             results.set(index, remote);
                         } else {
+                        mutated.set(true);
                         jobManager.stopJobById(jobId);
                         pending.add(new PendingStop(index, prepared.job(), started));
                         }
@@ -563,7 +644,7 @@ public class JobControlServiceImpl implements JobControlService {
                 }
             }
         }
-        observeStops(pending, results, reason, context, requestId);
+        observeStops(pending, results, reason, context, requestId, owner);
         return results;
     }
 
@@ -573,7 +654,7 @@ public class JobControlServiceImpl implements JobControlService {
      * window. Whatever is still running is reported as {@code STOP_REQUESTED}.
      */
     private void observeStops(List<PendingStop> pending, List<JobDtos.ActionOutcome> results,
-                              String reason, AuditContext context, String requestId) {
+                              String reason, AuditContext context, String requestId, String owner) {
         long deadline = System.currentTimeMillis() + STOP_OBSERVE_MS;
         while (!pending.isEmpty() && System.currentTimeMillis() < deadline) {
             pollRound(pending, results, reason, context);
@@ -586,7 +667,7 @@ public class JobControlServiceImpl implements JobControlService {
                     ? stopVanished(item, reason, context)
                     : stopRequested(item, reason, context));
         }
-        recordStopMarkers(requestId, results);
+        recordStopMarkers(requestId, owner, results);
     }
 
     private void pollRound(List<PendingStop> pending, List<JobDtos.ActionOutcome> results,
@@ -635,7 +716,8 @@ public class JobControlServiceImpl implements JobControlService {
         }
     }
 
-    private void recordStopMarkers(String requestId, List<JobDtos.ActionOutcome> results) {
+    private void recordStopMarkers(String requestId, String owner,
+                                   List<JobDtos.ActionOutcome> results) {
         if (requestId == null) {
             return;
         }
@@ -643,7 +725,7 @@ public class JobControlServiceImpl implements JobControlService {
             if (result != null && APPLIED.contains(result.outcome())) {
                 // Only a mutation is a marker: a refused or missing job must stay retryable,
                 // otherwise a transient ERROR replays as "already applied".
-                recordAppliedOrFail(requestId, result.jobId());
+                recordAppliedOrFail(requestId, result.jobId(), owner);
             }
         }
     }
@@ -755,9 +837,11 @@ public class JobControlServiceImpl implements JobControlService {
      * fresh job from the stripped payload preserves the original history; the RETRIES_EXHAUSTED
      * policy check in {@link #prepare} still governs eligibility.
      */
-    private JobDtos.ActionOutcome retry(Job job, String reason, AuditContext context, long started) {
+    private JobDtos.ActionOutcome retry(Job job, String reason, AuditContext context, long started,
+                                        AtomicBoolean mutated) {
         Job retried = null;
         try {
+            mutated.set(true);
             retried = jobManager.createJob(job.getTopic())
                     .properties(payloadProperties(job))
                     .add();
@@ -773,7 +857,9 @@ public class JobControlServiceImpl implements JobControlService {
                 retried.getId(), true, reason, context, started);
     }
 
-    private JobDtos.ActionOutcome remove(Job job, String reason, AuditContext context, long started) {
+    private JobDtos.ActionOutcome remove(Job job, String reason, AuditContext context, long started,
+                                         AtomicBoolean mutated) {
+        mutated.set(true);
         boolean removed = jobManager.removeJobById(job.getId());
         Job after = removed ? null : jobManager.getJobById(job.getId());
         return finish("REMOVE", job.getId(), job, removed ? "REMOVED" : "NOT_REMOVED",
@@ -788,7 +874,8 @@ public class JobControlServiceImpl implements JobControlService {
      * check plus clone creation across pods, and the clone carries a deterministic key derived
      * from the source id so recovery never depends on a bounded scan.
      */
-    private JobDtos.ActionOutcome requeue(Job job, String reason, AuditContext context, long started) {
+    private JobDtos.ActionOutcome requeue(Job job, String reason, AuditContext context, long started,
+                                          AtomicBoolean mutated) {
         Map<String, Object> properties = payloadProperties(job);
         String rootJobId = propertyText(job, JobLineage.ROOT_JOB_ID);
         if (rootJobId == null) {
@@ -828,6 +915,7 @@ public class JobControlServiceImpl implements JobControlService {
                         context, started, JobActionPolicy.OK, null, false,
                         Map.of(KEY_ROOT_JOB_ID, rootJobId, "reused", "true"));
             }
+            mutated.set(true);
             Job created = jobManager.createJob(job.getTopic()).properties(properties).add();
             if (created == null) {
                 return finish(ACTION_REQUEUE, job.getId(), job, OUTCOME_ERROR,

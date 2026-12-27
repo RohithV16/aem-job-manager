@@ -18,7 +18,9 @@ import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobManager;
 import org.apache.sling.event.jobs.Statistics;
 import org.apache.sling.event.jobs.TopicStatistics;
+import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,13 +32,17 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -160,6 +166,29 @@ public class JobQueryServiceImpl implements JobQueryService {
     // ConcurrentHashMap with bounded size and age eviction: no single LRU monitor on every cache hit.
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
     private final Map<String, FacetCached> facetCache = new ConcurrentHashMap<>();
+    // Component-scoped virtual-thread executor and global bulkhead shared across concurrent scans.
+    private final Semaphore scanPermits = new Semaphore(SCAN_CONCURRENCY);
+    private volatile ExecutorService scanExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    /** Overridable in tests so timeout cancellation can be exercised without a 30 s wait. */
+    private long scanTimeoutMs = SCAN_TIMEOUT_SECONDS * 1000L;
+
+    @Activate
+    void activate() {
+        ExecutorService previous = scanExecutor;
+        scanExecutor = Executors.newVirtualThreadPerTaskExecutor();
+        if (previous != null) {
+            previous.shutdownNow();
+        }
+    }
+
+    @Deactivate
+    void deactivate() {
+        ExecutorService current = scanExecutor;
+        scanExecutor = null;
+        if (current != null) {
+            current.shutdownNow();
+        }
+    }
 
     private record Cached(long at, JobDtos.ListResponse response) {
     }
@@ -894,10 +923,12 @@ public class JobQueryServiceImpl implements JobQueryService {
             }
             Map<String, Object> redacted = JobMapper.redactProperties(properties,
                     settings.redactPropertyPatterns());
-            redacted.forEach((name, value) -> text.append(' ').append(name).append(' ')
+            StringBuilder propText = new StringBuilder();
+            redacted.forEach((name, value) -> propText.append(' ').append(name).append(' ')
                     .append(JobMapper.redactText(JobMapper.format(value))));
+            return propText.toString().toLowerCase(Locale.ROOT).contains(needle);
         }
-        return text.toString().toLowerCase(Locale.ROOT).contains(needle);
+        return false;
     }
 
     /**
@@ -1208,9 +1239,9 @@ public class JobQueryServiceImpl implements JobQueryService {
                 // different prefixes must never share an entry.
                 String.valueOf(capabilities.topicPrefixes()),
                 query.scope(),
-                String.join(",", new TreeMap<>(toMap(query.topics())).keySet()),
-                String.join(",", new TreeMap<>(toMap(query.states())).keySet()),
-                String.join(",", new TreeMap<>(toMap(query.rawStates())).keySet()),
+                String.join(",", sortedCopy(query.topics())),
+                String.join(",", sortedCopy(query.states())),
+                String.join(",", sortedCopy(query.rawStates())),
                 String.valueOf(query.queue()),
                 query.search(),
                 String.valueOf(query.from()),
@@ -1222,12 +1253,6 @@ public class JobQueryServiceImpl implements JobQueryService {
                 Boolean.toString(query.includeDetails()),
                 String.valueOf(query.group()),
                 String.valueOf(query.fingerprint()));
-    }
-
-    private Map<String, String> toMap(Set<String> values) {
-        Map<String, String> map = new HashMap<>();
-        values.forEach(value -> map.put(value, value));
-        return map;
     }
 
     private Map<String, Integer> emptySummary() {
@@ -1287,70 +1312,115 @@ public class JobQueryServiceImpl implements JobQueryService {
             state.warnings.add("The query exceeded the " + MAX_SCAN_PAIRS
                     + " topic/state scan limit; narrow the scope or filters to see the rest.");
         }
-        Semaphore permits = new Semaphore(SCAN_CONCURRENCY);
-        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-        boolean timedOutOrInterrupted = false;
+        ExecutorService executor = scanExecutor;
+        if (executor == null) {
+            throw ApiException.unavailable("The job query service is shutting down.");
+        }
+        long timeoutMs = Math.max(1L, scanTimeoutMs);
+        AtomicBoolean cancelled = new AtomicBoolean();
+        List<Future<ScanResult>> futures = new ArrayList<>(pairs.size());
         try {
-            List<CompletableFuture<ScanResult>> futures = new ArrayList<>(pairs.size());
             for (ScanPair pair : pairs) {
-                futures.add(CompletableFuture.supplyAsync(() -> {
-                    try {
-                        permits.acquire();
-                    } catch (InterruptedException exception) {
-                        Thread.currentThread().interrupt();
+                futures.add(executor.submit(() -> {
+                    if (cancelled.get()) {
                         return new ScanResult();
                     }
+                    boolean acquired;
                     try {
-                        return scanOne(query, scope, pair.topic(), pair.type(), limit, capabilities);
-                    } finally {
-                        permits.release();
+                        acquired = scanPermits.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        ScanResult interrupted = new ScanResult();
+                        interrupted.truncated = true;
+                        interrupted.failed = true;
+                        interrupted.warnings.add("A job query scan was interrupted before it "
+                                + "started; narrow the filters and retry.");
+                        return interrupted;
                     }
-                }, executor));
+                    if (!acquired) {
+                        ScanResult timedOut = new ScanResult();
+                        timedOut.truncated = true;
+                        timedOut.failed = true;
+                        timedOut.warnings.add("The job query could not acquire a scan permit before "
+                                + "timeout; narrow the filters and retry.");
+                        return timedOut;
+                    }
+                    try {
+                        if (cancelled.get()) {
+                            return new ScanResult();
+                        }
+                        return scanOne(query, scope, pair.topic(), pair.type(), limit,
+                                capabilities, cancelled);
+                    } finally {
+                        scanPermits.release();
+                    }
+                }));
             }
-            try {
-                CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
-                        .get(SCAN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            } catch (TimeoutException exception) {
-                timedOutOrInterrupted = true;
-                state.truncated = true;
-                state.failed = true;
-                state.warnings.add("The job query timed out before every topic/state scan "
-                        + "completed; narrow the filters to see the rest.");
-                futures.forEach(future -> future.cancel(true));
-            } catch (java.util.concurrent.ExecutionException exception) {
-                state.failed = true;
-                state.warnings.add("A topic/state scan failed; narrow the filters and retry.");
-                futures.forEach(future -> future.cancel(true));
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-                timedOutOrInterrupted = true;
-                state.failed = true;
-                state.warnings.add("The job query was interrupted.");
-                futures.forEach(future -> future.cancel(true));
+        } catch (RejectedExecutionException exception) {
+            cancelled.set(true);
+            futures.forEach(future -> future.cancel(true));
+            throw ApiException.unavailable("The job query service is shutting down.");
+        }
+        try {
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            for (Future<ScanResult> future : futures) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    throw new TimeoutException();
+                }
+                future.get(remaining, TimeUnit.NANOSECONDS);
             }
-                // Deterministic merge in submission order.
-            for (CompletableFuture<ScanResult> future : futures) {
-                if (future.isDone() && !future.isCompletedExceptionally() && !future.isCancelled()) {
-                    state.merge(future.join());
+        } catch (TimeoutException exception) {
+            cancelled.set(true);
+            state.truncated = true;
+            state.failed = true;
+            state.warnings.add("The job query timed out before every topic/state scan "
+                    + "completed; narrow the filters to see the rest.");
+            // Cooperative cancellation: a Sling/JCR call that ignores interruption holds its
+            // shared scan permit until it returns.
+            futures.forEach(future -> future.cancel(true));
+        } catch (ExecutionException exception) {
+            cancelled.set(true);
+            state.failed = true;
+            state.warnings.add("A topic/state scan failed; narrow the filters and retry.");
+            futures.forEach(future -> future.cancel(true));
+        } catch (InterruptedException exception) {
+            cancelled.set(true);
+            Thread.currentThread().interrupt();
+            state.failed = true;
+            state.warnings.add("The job query was interrupted.");
+            futures.forEach(future -> future.cancel(true));
+        }
+        // Deterministic merge in submission order.
+        for (Future<ScanResult> future : futures) {
+            if (future.isDone() && !future.isCancelled()) {
+                try {
+                    state.merge(future.get());
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException | CancellationException ignored) {
+                    // The failed/cancelled future already contributed its warning above.
                 }
             }
-        } finally {
-            if (timedOutOrInterrupted) {
-                executor.shutdownNow();
-            } else {
-                executor.shutdown();
-            }
+        }
+        if (executor.isShutdown()) {
+            state.failed = true;
+            state.warnings.add("The job query service was shut down before every scan "
+                    + "completed; retry the query.");
         }
         return new Scan(state.rows, state.warnings, state.truncated, state.failed, state.attempts,
                 state.successes, state.seen.size());
     }
 
     private ScanResult scanOne(JobQuery query, String scope, String topic, JobManager.QueryType type,
-            int limit, JobDtos.Capabilities capabilities) {
+            int limit, JobDtos.Capabilities capabilities, AtomicBoolean cancelled) {
         ScanResult result = new ScanResult();
         result.attempts++;
         try {
             Collection<Job> jobs = find(type, topic, limit);
+            if (cancelled.get()) {
+                return result;
+            }
             if (jobs != null) {
                 if (jobs.size() >= limit) {
                     result.truncated = true;
@@ -1487,12 +1557,16 @@ public class JobQueryServiceImpl implements JobQueryService {
                 Long.toString(settings.revision()),
                 String.valueOf(capabilities == null ? null : capabilities.topicPrefixes()),
                 query.scope(),
-                String.join(",", new TreeMap<>(toMap(query.topics())).keySet()),
+                String.join(",", sortedCopy(query.topics())),
                 String.valueOf(query.queue()),
                 String.valueOf(query.search()),
                 String.valueOf(query.from()),
                 String.valueOf(query.to()),
                 Integer.toString(perQuery));
+    }
+
+    private static Set<String> sortedCopy(Set<String> values) {
+        return values == null || values.isEmpty() ? Set.of() : new TreeSet<>(values);
     }
 
     private Map<String, Integer> facetCounts(JobQuery query, String scope, List<String> scanTopics,

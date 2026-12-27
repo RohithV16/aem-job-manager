@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -137,6 +138,22 @@ class QuarantineFixesTest {
         assertTrue(((String) payload.get("logTail")).length() <= 8 * 1024);
         assertTrue(Boolean.TRUE.equals(payload.get("logTruncated")));
         assertTrue(((String) payload.get("stack")).length() <= 16 * 1024);
+    }
+
+    @Test
+    void releasingAnIdempotencyClaimOnlyDeletesTheCallersOwnRecord() throws Exception {
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-owned",
+                "status", "IN_PROGRESS", ClaimService.KEY_CLAIM_OWNER, "owner-a");
+        java.lang.reflect.Method release = QuarantineServiceImpl.class.getDeclaredMethod(
+                "releaseIdempotent", String.class, String.class);
+        release.setAccessible(true);
+
+        release.invoke(service, "req-owned", "owner-b");
+        assertNotNull(resolver.getResource("/var/aem-job-manager/redrive-requests/req-owned"),
+                "a different owner must not delete the claim");
+
+        release.invoke(service, "req-owned", "owner-a");
+        assertNull(resolver.getResource("/var/aem-job-manager/redrive-requests/req-owned"));
     }
 
     @Test

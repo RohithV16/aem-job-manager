@@ -18,6 +18,8 @@ import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.servlet.Servlet;
 import javax.servlet.ServletException;
@@ -45,6 +47,7 @@ import java.util.Map;
         methods = {"GET", "POST"})
 public class QuarantineServlet extends ApiServlet {
 
+    private static final Logger LOG = LoggerFactory.getLogger(QuarantineServlet.class);
     private static final String ACTION_REDRIVE = "REDRIVE";
     private static final String KEY_REASON = "reason";
     private static final String KEY_QUARANTINE_ID = "quarantineId";
@@ -324,12 +327,21 @@ public class QuarantineServlet extends ApiServlet {
                 "stackPresent", before.stack() != null,
                 "logTailPresent", before.logTail() != null,
                 "properties", before.properties().size()));
-        JobDtos.QuarantineRecord after = quarantine.readForRedaction(id);
-        body.put("after", Map.of(
-                "messagePresent", after.resultMessage() != null && !after.resultMessage().isBlank(),
-                "stackPresent", after.stack() != null,
-                "logTailPresent", after.logTail() != null,
-                "properties", after.properties().size()));
+        Map<String, Object> afterSummary;
+        try {
+            JobDtos.QuarantineRecord after = quarantine.readForRedaction(id);
+            afterSummary = Map.of(
+                    "messagePresent", after.resultMessage() != null && !after.resultMessage().isBlank(),
+                    "stackPresent", after.stack() != null,
+                    "logTailPresent", after.logTail() != null,
+                    "properties", after.properties().size());
+        } catch (RuntimeException exception) {
+            LOG.warn("Quarantine record {} was redacted, but the post-commit re-read failed", id, exception);
+            afterSummary = Map.of(
+                    "clearedFields", result.clearedFields(),
+                    "readFailed", true);
+        }
+        body.put("after", afterSummary);
         body.put("irreversibilityCaveat", result.irreversibilityCaveat());
         if (relay != null) {
             relay.afterOperation(new ChatOpsRelay.OperationParameters("QUARANTINE_REDACT",

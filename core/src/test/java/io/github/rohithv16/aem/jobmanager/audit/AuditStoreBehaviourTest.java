@@ -267,6 +267,20 @@ class AuditStoreBehaviourTest {
     }
 
     @Test
+    void lastActivityMatchesTheImpersonatorPrefixWhenTheUserItselfContainsAs() {
+        long created = System.currentTimeMillis();
+        service.append(new AuditEvent("STOP", "a as b as c", "admin", null, null, "OK", "one",
+                null, null, 0, Map.of("authenticatedAs", "a as b", "effectiveUser", "c"),
+                created));
+
+        Map<String, Long> activity = service.lastActivity(Set.of("a", "a as b", "c"), 7);
+
+        assertEquals(created, activity.get("a"));
+        assertEquals(created, activity.get("a as b"));
+        assertEquals(created, activity.get("c"));
+    }
+
+    @Test
     void lastActivityCountsBothTheAuthenticatedAndEffectiveUserOfAnImpersonatedRow() {
         long created = System.currentTimeMillis();
         service.append(new AuditEvent("STOP", "support as bob", "admin", null, null, "OK", "one",

@@ -81,7 +81,10 @@ Most hooks live in `src/hooks.ts`, one per endpoint plus one per mutation (excep
   terminal, does not keep previous data (the popup must not show another job's actions while
   loading), and scales its non-terminal cadence with the preference
   (`min(10 s, max(5 s, autoRefresh))`). `usePinnedJobs` polls non-terminal pins at
-  `max(10 s, autoRefresh)` and stops on a hidden tab, auto-refresh off or session expiry;
+  `max(20 s, autoRefresh)` and stops on a hidden tab, auto-refresh off or session expiry (with
+  `MAX_PINS = 20`, 20 non-terminal pins at 20 s consumes 60 req/min — combined with `useJobs` and
+  `useJob` at `autoRefresh = 5`, a single tab can approach ~96 req/min against the server's
+  60 req/min per-user scan rate limit);
   `useMeta` polls at 30 s only while an elevation grant is live; `useJobs` runs a page-chain refresh
   (page 0 each tick plus one deeper page round-robin); `useQueue` is read once per static About
   visit without a background interval; `useDiagnostics` is `enabled`-gated.
@@ -96,7 +99,9 @@ Most hooks live in `src/hooks.ts`, one per endpoint plus one per mutation (excep
   signing in. Requests time out at `REQUEST_TIMEOUT_MS` (25 s); the list poll backs off on failure.
 - **Mutating requests carry CSRF.** `request()` fetches `/libs/granite/csrf/token.json` and caches
   the token for ten minutes. A non-GET `403` is retried once only when it is an explicit CSRF
-  rejection (`CSRF_INVALID` / `CSRF_UNAVAILABLE` or a CSRF error message); authorization `403`s
+  rejection (`CSRF_INVALID` / `CSRF_UNAVAILABLE`, plus a legacy `/csrf/i` message-text fallback for
+  older server responses; any non-GET `403` whose message mentions `csrf` is replayed once, so new
+  authorization errors should not mention it); authorization `403`s
   (`ROLE_TOO_LOW`, `READ_ONLY`, `TOPIC_NOT_PERMITTED`, etc.) and non-JSON proxy `403`s are never
   replayed, and GETs never use the CSRF retry branch.
 
@@ -392,7 +397,7 @@ existing jobs).
 - **Pins.** this browser's watch list (`lib/pins.ts`, `ajm.<instanceId>.pins`, cap 20). The
   pin toggle is on the job detail; `usePinnedJobs` resolves live state sharing the `['job', id]`
   query and polls only while non-terminal with auto-refresh on, at
-  `max(10 s, autoRefresh)` rather than a fixed 10 s fan-out. The sidebar renders a Pinned section
+  `max(20 s, autoRefresh)` rather than a fixed fan-out. The sidebar renders a Pinned section
   with open/unpin controls; a state change updates the snapshot and announces through the live
   region when announcements are enabled.
 - **Time zone.** Preferences has a Local/UTC select (`lib/timezone.ts`); `lib/format.ts`

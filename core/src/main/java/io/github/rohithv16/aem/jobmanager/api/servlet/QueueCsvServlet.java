@@ -76,9 +76,12 @@ public class QueueCsvServlet extends ApiServlet {
             if (notes != null) {
                 response.setHeader("X-Queue-Board-Notes", notes);
             }
-            StringBuilder out = new StringBuilder(1024);
-            out.append(String.join(",", HEADER)).append('\n');
+            java.io.PrintWriter writer = response.getWriter();
+            writer.write(String.join(",", HEADER));
+            writer.write('\n');
+            StringBuilder out = new StringBuilder(256);
             for (QueueHealthService.QueueRow row : board.queues()) {
+                out.setLength(0);
                 out.append(csv(row.name())).append(',')
                         .append(row.depth()).append(',')
                         .append(row.active()).append(',')
@@ -100,8 +103,8 @@ public class QueueCsvServlet extends ApiServlet {
                         .append(value(row.slo().burnRate60m())).append(',')
                         .append(row.slo().samples5m()).append(',')
                         .append(row.sampled()).append('\n');
+                writer.write(out.toString());
             }
-            response.getWriter().write(out.toString());
             if (settings(context).auditExports()) {
                 audit(new ApiSupport.AuditParameters(request, context, capabilities,
                         "EXPORT", null, null, "OK", "Exported queue board CSV.", started,

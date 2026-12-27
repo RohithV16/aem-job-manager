@@ -624,6 +624,80 @@ class JobControlServiceImplBranchesTest {
         return job;
     }
 
+    @Test
+    void anUnexpectedExceptionDuringApplyAbandonsAFreshClaim() {
+        Job job = job(JOB_ID, Job.JobState.ACTIVE);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(job);
+        when(audit.append(any())).thenThrow(new IllegalStateException("audit boom"));
+
+        assertThrows(IllegalStateException.class, () -> service.execute(
+                request("STOP", List.of(JOB_ID), "incident", UUID), admin(), context()));
+
+        assertTrue(store.abandoned);
+        assertFalse(store.markedIncomplete);
+    }
+
+    @Test
+    void anUnexpectedExceptionDuringApplyMarksAReclaimedRequestIncomplete() {
+        store.applied.add("other-job");
+        Job job = job(JOB_ID, Job.JobState.ACTIVE);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(job);
+        when(audit.append(any())).thenThrow(new IllegalStateException("audit boom"));
+
+        assertThrows(IllegalStateException.class, () -> service.execute(
+                request("STOP", List.of(JOB_ID), "incident", UUID), admin(), context()));
+
+        assertTrue(store.markedIncomplete);
+        assertFalse(store.abandoned);
+    }
+
+    @Test
+    void aMarkerFailureAfterAppliedOutcomeKeepsTheClaimIncomplete() {
+        Job job = job(JOB_ID, Job.JobState.ERROR);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(job);
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn("job-2");
+        stubCreateJob(created);
+        store.markAppliedOk = false;
+
+        ApiException error = assertThrows(ApiException.class, () -> service.execute(
+                request("RETRY", List.of(JOB_ID), "incident", UUID), admin(), context()));
+
+        assertEquals(503, error.status());
+        assertTrue(store.markedIncomplete, "the applied action must stay marked incomplete");
+        assertFalse(store.abandoned, "an applied action must never delete its claim");
+    }
+
+    @Test
+    void aStopMarkerFailureAfterAppliedOutcomeKeepsTheClaimIncomplete() {
+        Job active = job(JOB_ID, Job.JobState.ACTIVE);
+        Job stopped = job(JOB_ID, Job.JobState.STOPPED);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(active, stopped);
+        store.markAppliedOk = false;
+
+        ApiException error = assertThrows(ApiException.class, () -> service.execute(
+                request("STOP", List.of(JOB_ID), "incident", UUID), admin(), context()));
+
+        assertEquals(503, error.status());
+        assertTrue(store.markedIncomplete);
+        assertFalse(store.abandoned);
+    }
+
+    @Test
+    void aFailureStateWriteProblemDoesNotMaskTheOriginalActionError() {
+        store.failFailureUpdate = true;
+        Job job = job(JOB_ID, Job.JobState.ACTIVE);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(job);
+        when(audit.append(any())).thenThrow(new IllegalStateException("audit boom"));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.execute(request("STOP", List.of(JOB_ID), "incident", UUID),
+                        admin(), context()));
+
+        assertEquals("audit boom", error.getMessage());
+        assertEquals(1, error.getSuppressed().length);
+    }
+
     private void stubCreateJob(Job created) {
         JobBuilder builder = mock(JobBuilder.class);
         when(jobManager.createJob(TOPIC)).thenReturn(builder);
@@ -642,6 +716,7 @@ class JobControlServiceImplBranchesTest {
         private boolean claimGranted = true;
         private boolean claimFails;
         private boolean appliedFails;
+        private boolean failFailureUpdate;
         private boolean completeOk = true;
         private boolean markAppliedOk = true;
         private boolean markedIncomplete;
@@ -689,12 +764,18 @@ class JobControlServiceImplBranchesTest {
 
         @Override
         public boolean markIncomplete(String requestId) {
+            if (failFailureUpdate) {
+                throw new IllegalStateException("failure update failed");
+            }
             markedIncomplete = true;
             return true;
         }
 
         @Override
         public void abandon(String requestId) {
+            if (failFailureUpdate) {
+                throw new IllegalStateException("failure update failed");
+            }
             abandoned = true;
         }
 

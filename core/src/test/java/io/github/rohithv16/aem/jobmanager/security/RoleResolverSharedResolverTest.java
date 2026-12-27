@@ -85,8 +85,8 @@ class RoleResolverSharedResolverTest {
         assertTrue(groupAuthorizableReads.get() <= 2,
                 "group ancestors are cached per export: " + groupAuthorizableReads.get());
         assertFalse(ancestorCache.isEmpty());
-    // One configuredGroups snapshot per principal: 4 group sets x 5 principals.
-        verify(settings, times(20)).adminGroups();
+        // Single-pass traversal when serviceFallback == resolver: 2 reads (configuredGroups + roleForGroup) x 5 principals.
+        verify(settings, times(10)).adminGroups();
     }
 
     private static void field(Object target, String name, Object value) throws Exception {

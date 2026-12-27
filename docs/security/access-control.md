@@ -250,6 +250,8 @@ Rules under `/conf/aem-job-manager/ownership/<site>` annotate jobs with `site`, 
   (`<impersonator> as <effectiveUser>`) and record `authenticatedAs` / `effectiveUser`; every
   impersonated row records both identities (equal for a `sling.sudo`-only session).
 - `CSRF-Token` is required for every write (`POST` and `DELETE`). Granite's CSRF filter is the
-  enforcing control; `RequestGuard` checks for a non-blank `CSRF-Token` header (`403 CSRF_INVALID`),
-  same-origin when an `Origin` header is present, `application/json` on `POST`, and a 16 KiB UTF-8
-  body cap. Do not exclude `/apps/aem-job-manager/content/dashboard` from the CSRF filter.
+  **sole** cryptographic token validator; `RequestGuard` is defense-in-depth only (it checks for a
+  non-blank `CSRF-Token` header for `403 CSRF_INVALID`, checks same-origin when an `Origin` header
+  is present using `Host`/`X-Forwarded-Host`, requires `application/json` on `POST`, and enforces a
+  16 KiB UTF-8 body cap). Do not exclude `/apps/aem-job-manager/content/dashboard` from the CSRF
+  filter.

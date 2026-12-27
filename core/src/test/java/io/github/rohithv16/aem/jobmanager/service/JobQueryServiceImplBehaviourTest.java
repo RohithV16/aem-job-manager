@@ -11,14 +11,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.GregorianCalendar;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -759,6 +763,168 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     // --- fixtures -------------------------------------------------------------------------------
+
+    @Test
+    void aTimedOutScanCancelsQueuedWorkAndReleasesItsPermits() throws Exception {
+        inject("scanTimeoutMs", 300L);
+        List<String> topics = new ArrayList<>();
+        for (int index = 0; index < 12; index++) {
+            topics.add("com/acme/topic" + index);
+        }
+        List<String> scanned = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch started = new CountDownLatch(8);
+        CountDownLatch finished = new CountDownLatch(8);
+        CountDownLatch release = new CountDownLatch(1);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenAnswer(invocation -> {
+            scanned.add(invocation.getArgument(1));
+            started.countDown();
+            try {
+                release.await(3, TimeUnit.SECONDS);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+            finished.countDown();
+            return List.of();
+        });
+        Method scanMethod = JobQueryServiceImpl.class.getDeclaredMethod("scan",
+                JobQuery.class, String.class, List.class, List.class, int.class,
+                JobDtos.Capabilities.class);
+        scanMethod.setAccessible(true);
+        JobQuery query = query("all");
+        Object scan = scanMethod.invoke(service, query, "all",
+                List.of(JobManager.QueryType.ALL), topics, 11, admin());
+
+        assertEquals(Boolean.TRUE, access(scan, "truncated"));
+        assertEquals(Boolean.TRUE, access(scan, "failed"));
+        @SuppressWarnings("unchecked")
+        Set<String> warnings = (Set<String>) access(scan, "warnings");
+        assertTrue(warnings.stream().anyMatch(warning -> warning.contains("timed out")), warnings.toString());
+        assertTrue(started.await(1, TimeUnit.SECONDS));
+        release.countDown();
+        assertTrue(finished.await(2, TimeUnit.SECONDS));
+        assertEquals(8, scanned.size(), "queued scans must not start after the timeout cancellation");
+
+        org.mockito.Mockito.doReturn(List.of()).when(jobManager)
+                .findJobs(any(), anyString(), anyLong(), any());
+        inject("scanTimeoutMs", 2_000L);
+        Object second = scanMethod.invoke(service, query, "all",
+                List.of(JobManager.QueryType.ALL), topics, 11, admin());
+        assertEquals(Boolean.FALSE, access(second, "failed"), "timed-out scans release their permits");
+        assertEquals(8, scanned.size(), "second scan must use the new stub");
+    }
+
+    @Test
+    void searchRedactsCredentialsInFormattedNonStringProperties() {
+        Job job = job("job-1", TOPIC, Job.JobState.ERROR, null);
+        when(job.getPropertyNames()).thenReturn(Set.of("note"));
+        when(job.getProperty("note")).thenReturn(new StringBuilder("password=secret"));
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(job));
+
+        JobQuery secret = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "secret",
+                null, null, 10, null, "created", "desc", false, null, null);
+        assertTrue(service.list(secret, admin()).jobs().isEmpty());
+
+        JobQuery redacted = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "redacted",
+                null, null, 10, null, "created", "desc", false, null, null);
+        assertEquals(1, service.list(redacted, admin()).jobs().size());
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void aScanExecutorThatRejectsSubmissionFailsUnavailable() throws Exception {
+        java.util.concurrent.ExecutorService rejecting =
+                mock(java.util.concurrent.ExecutorService.class);
+        when(rejecting.submit(any(java.util.concurrent.Callable.class)))
+                .thenThrow(new java.util.concurrent.RejectedExecutionException("shutting down"));
+        inject("scanExecutor", rejecting);
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> service.list(query("all"), admin()));
+
+        assertEquals(503, error.status());
+        assertEquals("UNAVAILABLE", error.code());
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void aScanWorkerFailureIsReportedAsAPartialScan() throws Exception {
+        java.util.concurrent.ExecutorService executor =
+                mock(java.util.concurrent.ExecutorService.class);
+        java.util.concurrent.Future future = mock(java.util.concurrent.Future.class);
+        when(future.get(anyLong(), eq(TimeUnit.NANOSECONDS)))
+                .thenThrow(new java.util.concurrent.ExecutionException(
+                        new IllegalStateException("worker failed")));
+        when(executor.submit(any(java.util.concurrent.Callable.class))).thenReturn(future);
+        inject("scanExecutor", executor);
+
+        JobDtos.ListResponse response = service.list(query("all"), admin());
+
+        assertTrue(response.partial());
+        assertTrue(response.warnings().stream().anyMatch(warning ->
+                warning.contains("A topic/state scan failed")), response.warnings().toString());
+        verify(future, org.mockito.Mockito.atLeastOnce()).cancel(true);
+    }
+
+    @Test
+    void aDeactivatedServiceRefusesQueriesWithUnavailable() throws Exception {
+        Method deactivate = JobQueryServiceImpl.class.getDeclaredMethod("deactivate");
+        deactivate.setAccessible(true);
+        deactivate.invoke(service);
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> service.list(query("all"), admin()));
+
+        assertEquals(503, error.status());
+        assertEquals("UNAVAILABLE", error.code());
+    }
+
+    @Test
+    void deactivationDuringAScanMarksTheResultFailed() throws Exception {
+        inject("scanTimeoutMs", 5_000L);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenAnswer(invocation -> {
+            started.countDown();
+            try {
+                release.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+            return List.of();
+        });
+        Method scanMethod = JobQueryServiceImpl.class.getDeclaredMethod("scan",
+                JobQuery.class, String.class, List.class, List.class, int.class,
+                JobDtos.Capabilities.class);
+        scanMethod.setAccessible(true);
+        Method deactivate = JobQueryServiceImpl.class.getDeclaredMethod("deactivate");
+        deactivate.setAccessible(true);
+        java.util.concurrent.ExecutorService caller =
+                java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            java.util.concurrent.Future<Object> pending = caller.submit(() -> scanMethod.invoke(
+                    service, query("all"), "all", List.of(JobManager.QueryType.ALL),
+                    List.of(TOPIC), 11, admin()));
+            assertTrue(started.await(1, TimeUnit.SECONDS));
+            deactivate.invoke(service);
+            release.countDown();
+            Object scan = pending.get(2, TimeUnit.SECONDS);
+
+            assertEquals(Boolean.TRUE, access(scan, "failed"));
+            @SuppressWarnings("unchecked")
+            Set<String> warnings = (Set<String>) access(scan, "warnings");
+            assertTrue(warnings.stream().anyMatch(warning -> warning.contains("shut down")),
+                    warnings.toString());
+        } finally {
+            release.countDown();
+            caller.shutdownNow();
+        }
+    }
+
+    private static Object access(Object target, String method) throws Exception {
+        Method accessor = target.getClass().getDeclaredMethod(method);
+        accessor.setAccessible(true);
+        return accessor.invoke(target);
+    }
 
     private long countFindJobs() {
         return org.mockito.Mockito.mockingDetails(jobManager).getInvocations().stream()

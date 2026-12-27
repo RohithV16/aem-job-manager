@@ -85,7 +85,6 @@
         <test.commons.lang3.version>3.22.0</test.commons.lang3.version>
         <test.commons.fileupload.version>1.6.0</test.commons.fileupload.version>
         <test.jackrabbit.jcr.commons.version>2.22.5</test.jackrabbit.jcr.commons.version>
-        <archunit.version>1.5.1</archunit.version>
         <jsonassert.version>1.5.3</jsonassert.version>
 
         <maven.compiler.version>3.16.0</maven.compiler.version>

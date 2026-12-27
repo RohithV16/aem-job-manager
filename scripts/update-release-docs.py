@@ -39,6 +39,22 @@ RELEASE_POINTER_FILES = (
     "docs/reference/library-consumers.md",
 )
 INSTALL_SCRIPT_EXAMPLE_RE = re.compile(r"`-v \d+\.\d+\.\d+` / `-v v\d+\.\d+\.\d+`")
+PINNED_SCRIPT_URL_RE = re.compile(
+    r"(raw\.githubusercontent\.com/RohithV16/aem-job-manager/)v\d+\.\d+\.\d+"
+    r"(/scripts/install-job-manager-package\.sh)",
+    re.IGNORECASE,
+)
+PINNED_SCRIPT_URL_FILES = (
+    "README.md",
+    "docs/getting-started/install.md",
+    "site/src/pages/index.astro",
+)
+SITE_PIN_EXAMPLE_RE = re.compile(r"(pin with <code>-v )\d+\.\d+\.\d+(</code>)")
+SITE_CENTRAL_LABEL_RE = re.compile(
+    r"(<b>Option 1 — Cloud Manager dependency</b><span>Maven Central · )"
+    r"\d+\.\d+\.\d+(</span>)"
+)
+SITE_CENTRAL_COPY_RE = re.compile(r"(latest Maven Central release \()\d+\.\d+\.\d+(\))")
 
 
 def write_or_skip(path: Path, text: str, dry_run: bool) -> None:
@@ -120,6 +136,28 @@ def update_release_docs(
     if count == 0:
         raise SystemExit("missing install-script version example in README.md")
     write_or_skip(readme, text, dry_run)
+
+    for name in PINNED_SCRIPT_URL_FILES:
+        path = base / name
+        text = path.read_text()
+        text, count = PINNED_SCRIPT_URL_RE.subn(rf"\g<1>v{version}\g<2>", text)
+        if count == 0:
+            raise SystemExit(f"missing pinned install-script URL in {name}")
+        write_or_skip(path, text, dry_run)
+
+    site_index = base / "site/src/pages/index.astro"
+    text = site_index.read_text()
+    text, count = SITE_PIN_EXAMPLE_RE.subn(rf"\g<1>{version}\g<2>", text)
+    if count == 0:
+        raise SystemExit("missing pinned -v example in site/src/pages/index.astro")
+    if central_published:
+        text, count = SITE_CENTRAL_LABEL_RE.subn(rf"\g<1>{version}\g<2>", text)
+        if count == 0:
+            raise SystemExit("missing Maven Central label in site/src/pages/index.astro")
+        text, count = SITE_CENTRAL_COPY_RE.subn(rf"\g<1>{version}\g<2>", text)
+        if count == 0:
+            raise SystemExit("missing Maven Central release copy in site/src/pages/index.astro")
+    write_or_skip(site_index, text, dry_run)
 
 
 def main(argv: list[str] | None = None) -> int:

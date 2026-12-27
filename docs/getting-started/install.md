@@ -33,13 +33,23 @@ flowchart LR
 
 ### Quick install on a local AEM SDK
 
-With a local AEM SDK author instance running on `http://localhost:4502` (`admin:admin`):
+With a local AEM SDK author instance running on `http://localhost:4502` (`admin:admin`), run from a
+clone (recommended so you can inspect the script before executing it):
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/RohithV16/aem-job-manager/main/scripts/install-job-manager-package.sh | bash
+./scripts/install-job-manager-package.sh
 ```
 
-Or from a clone: `./scripts/install-job-manager-package.sh`. Pass `-v <version>` to pick a release,
+Without a clone, download the script from a tagged release and inspect it before running it (avoid
+piping mutable `main` directly into `bash`):
+
+```bash
+curl -sSLO https://raw.githubusercontent.com/RohithV16/aem-job-manager/v1.1.5/scripts/install-job-manager-package.sh
+less install-job-manager-package.sh
+bash install-job-manager-package.sh
+```
+
+Pass `-v <version>` to pick a release,
 `-p <port>` / `--host` for another author instance, or `-f` to reinstall (uses plain HTTP, defaults
 to `admin:admin`, requires `bash`, `curl` and `python3`).
 

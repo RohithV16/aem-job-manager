@@ -76,9 +76,10 @@ state fields. On apply (`prepare`), the message currently differs between a miss
 (`"The job is no longer available."`) and a hidden or out-of-scope job
 (`"The job is not available in this console."`). `JobMapper` derives `allowedActions`/`blockedReasons` for the
 client, and the console shows the result. Reads use the same `TopicPolicy.allows(prefixes, topic)`
-predicate in `JobQueryServiceImpl`; trigger and quarantine-redrive guards use it through
-`ApiSupport.requireTopic` / `JobTriggerServiceImpl.requireScope` and return `403 TOPIC_NOT_PERMITTED`
-(trigger-by-job-id returns `404 JOB_NOT_FOUND`).
+predicate in `JobQueryServiceImpl`; trigger uses it through
+`ApiSupport.requireTopic` / `JobTriggerServiceImpl.requireScope` and returns `403 TOPIC_NOT_PERMITTED`
+(trigger-by-job-id returns `404 JOB_NOT_FOUND`), while quarantine redrive enforces topic scope
+first inside `impl.read(id, capabilities)` and returns `404 NOT_FOUND` (anti-enumeration).
 
 `Capabilities.topicPrefixes` carries the answer to the client: `null` means unrestricted (no
 non-blank entries configured, or administrator), `[]` means scoped to nothing, and
@@ -86,14 +87,15 @@ non-blank entries configured, or administrator), `[]` means scoped to nothing, a
 classifies application topics for `scope=custom` and `allowOotbOperations`.) On the write path, an out-of-scope job is reported as
 `NOT_FOUND` (no `previousState`), matching the missing-job reason code. Dry-run plans and the
 explainer also return `NOT_FOUND` (with no `previousState`) for an out-of-scope job;
-`TOPIC_NOT_PERMITTED` is returned as `403` by the trigger and quarantine-redrive topic guards (and
-can remain an internal policy affordance code).
+`TOPIC_NOT_PERMITTED` is returned as `403` by the trigger topic guard (quarantine redrive returns
+`404 NOT_FOUND` for out-of-scope records, and `TOPIC_NOT_PERMITTED` can remain an internal policy
+affordance code).
 
 | Switch | Effect on scope |
 | --- | --- |
 | `readOnlyMode` | Still the ceiling unless the caller holds a live elevation: scope cannot make a frozen console writable |
 | Administrator elevation | Lifts read-only for that administrator; does not change their prefixes |
-| `allowOotbOperations` | Checked after scope in `JobActionPolicy`: an in-scope platform topic is `OOTB_PROTECTED` when false; out-of-scope topics fail scope first (`NOT_FOUND` on action/plan/explain, `403 TOPIC_NOT_PERMITTED` on trigger/redrive; quarantine redrive checks OOTB before topic scope) |
+| `allowOotbOperations` | Checked after scope in `JobActionPolicy`: an in-scope platform topic is `OOTB_PROTECTED` when false; out-of-scope topics fail scope first (`NOT_FOUND` on action/plan/explain and quarantine redrive, `403 TOPIC_NOT_PERMITTED` on trigger) |
 | `hiddenTopics` | Neither listed nor operable, independent of scope |
 
 Failure modes:

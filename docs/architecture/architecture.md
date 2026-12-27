@@ -229,9 +229,12 @@ the audit service user is append-only.
 - `from`, `to`: ISO-8601 instants
 - `limit`, `cursor`: a bounded page size and an opaque cursor (`nextCursorToken`: base64url JSON
   carrying version, sort/order, the last row's sort key and job id, mint time and a filter
-  signature). The ungrouped list seeks past the key; `group=fingerprint` stores an offset in the
-  cursor key. An integer offset is refused for the ungrouped list. `maxLimit` caps a page;
-  `maxQueryLimit` (or `maxExportRows` for exports) caps each Sling query. A cursor minted under
+  signature). The ungrouped list seeks past the key; `group=fingerprint` uses a deterministic
+  keyset cursor (`count|lastSeen|fingerprint`, jobId `issue:<fingerprint>`), keeping integer-offset
+  parsing (`^issue-\d+$`) only as a legacy compatibility fallback. An integer offset is refused for
+  the ungrouped list. `maxLimit` caps a page; `maxQueryLimit` (or `maxExportRows` for exports) caps
+  each Sling query (the per-query window is further bounded by `MAX_PROBE = 2000`, with one extra
+  probe row requested — 2,001 — to detect truncation). A cursor minted under
   different filters or sort order, or older than one hour, reports `cursorExpired` and starts at
   the top rather than shifting the page.
 - `sort`, `order`: `created`, `started`, `finished`, `duration`, `state`, `topic`; `asc`/`desc`
@@ -239,7 +242,12 @@ the audit service user is append-only.
 `JobQueryService` scans the requested topics (or all topics) across the Sling query types needed
 for the requested states; results are merged, de-duplicated by job id and filtered in memory. Each
 scan is bounded, and a bucket that reaches its limit sets `pagination.truncated` with a warning
-instead of silently dropping rows. A short cache (`queryCacheSeconds`) absorbs auto-refresh bursts.
+instead of silently dropping rows. Internal execution and cache bounds in `JobQueryServiceImpl`:
+
+- `MAX_PROBE = 2000` caps the rows in each `(topic, state)` query window; the Sling probe asks for one extra row (up to 2,001)
+- `MAX_SCAN_PAIRS = 32`, `SCAN_CONCURRENCY = 8` (global semaphore bulkhead on a virtual-thread executor), and `SCAN_TIMEOUT_SECONDS = 30`
+- In-bundle caches: `CACHE_MAX = 64`, `CACHE_MAX_AGE_MS = 60_000`, `FACET_CACHE_MIN_MS = 10_000` (short cache driven by `queryCacheSeconds` absorbs auto-refresh bursts)
+- Supporting store reclaim window: `ActionRequestStoreImpl` uses `STALE_CLAIM_MS = 120_000` for reclaiming abandoned idempotency claims.
 
 ## Audit
 
@@ -271,4 +279,16 @@ records are removed or the sweep fails); `ElevationService.lapsed()` and, after 
 `clearLapsed(state)` (while `clearRevoked()` clears revoked records without an `EXPIRED` row); and
 `QuarantineService.evict()` for quarantine TTL/size enforcement. A failure in one sweep never skips
 the others. No HTTP endpoint, console control or relay path can purge audit records on demand.
+
+**Scaling and concurrency boundaries (`AuditServiceImpl`):**
+
+- Year, month, and day buckets use `nt:unstructured` (orderable in Oak), so concurrent audit writes
+  in the same day bucket contend on `:childOrder` MVCC commits. `writeJcr()` retries once on a
+  `PersistenceException` whenever the day bucket is readable after a refresh (covering both a
+  concurrent bucket-creation race and a first child-order conflict); a second failure drops the
+  event and records the write-health failure.
+- `query()` scans up to `MAX_SCANNED_ROWS = 250_000` child nodes sequentially on the request thread
+  without an index; `lastActivity()` (up to 90 days) and `count()` do not apply that cap.
+- `purge()` iterates expired children for counts and deletes all expired buckets in a single
+  `resolver.commit()` transaction, so an oversized backlog risks an atomic commit failure.
 

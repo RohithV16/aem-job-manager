@@ -84,6 +84,35 @@ class ElevationServiceImplRevocationTest {
         assertNull(service.active("alice"));
     }
 
+    @Test
+    void clearRevokedRemovesOnlyRevokedRecord() {
+        service.grant("alice", "incident", null, 30);
+        service.grant("bob", "incident", null, 30);
+        service.revoke("alice");
+
+        int cleared = service.clearRevoked();
+
+        assertEquals(1, cleared);
+        assertNull(service.active("alice"));
+        assertNotNull(service.active("bob"));
+    }
+
+    @Test
+    void clearRevokedRemovesAllRevokedRecordsAndKeepsActiveOnes() {
+        service.grant("alice", "incident", null, 30);
+        service.grant("bob", "incident", null, 30);
+        service.grant("carol", "incident", null, 30);
+        service.revoke("alice");
+        service.revoke("carol");
+
+        int cleared = service.clearRevoked();
+
+        assertEquals(2, cleared);
+        assertNull(service.active("alice"));
+        assertNull(service.active("carol"));
+        assertNotNull(service.active("bob"));
+    }
+
     private void field(String name, Object value) throws Exception {
         Field handle = ElevationServiceImpl.class.getDeclaredField(name);
         handle.setAccessible(true);

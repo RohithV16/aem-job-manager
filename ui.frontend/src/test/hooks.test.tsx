@@ -590,14 +590,14 @@ describe('useJob polling and pinned-job live state', () => {
     expect(vi.mocked(fetchJob).mock.calls.length).toBe(before);
   });
 
-  it('polls a non-terminal pinned job at max(10 s, auto-refresh)', async () => {
+  it('polls a non-terminal pinned job at max(20 s, auto-refresh)', async () => {
     vi.useFakeTimers();
     vi.mocked(fetchJob).mockResolvedValue(job('pin-1', { state: 'ACTIVE', terminal: false }));
     renderHook(() => usePinnedJobs([{ id: 'pin-1', topicLabel: 'One', state: 'ACTIVE' }], 30), { wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     const before = vi.mocked(fetchJob).mock.calls.length;
 
-    // With a 30 s auto-refresh the pin follows the same cadence rather than a tight 10 s loop.
+    // With a 30 s auto-refresh the pin follows the same cadence rather than a tight floor.
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(vi.mocked(fetchJob).mock.calls.length).toBe(before);
     await act(async () => { await vi.advanceTimersByTimeAsync(20_500); });
