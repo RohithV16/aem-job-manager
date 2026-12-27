@@ -41,12 +41,34 @@ public class AuditWriteHealth {
         return last.get();
     }
 
+    private static final java.util.regex.Pattern WHITESPACE =
+            java.util.regex.Pattern.compile("\\s+");
+
     /** Redacted, one-line and bounded: this text reaches the health report and diagnostics. */
     static String detail(String error) {
         String text = error == null || error.isBlank() ? "Unknown error" : error;
-        String redacted = JobMapper.redactText(text)
-                .replaceAll("\\s+", " ")
-                .trim();
-        return redacted.length() > MAX_ERROR ? redacted.substring(0, MAX_ERROR) + "..." : redacted;
+        String redacted = WHITESPACE.matcher(JobMapper.redactText(text)).replaceAll(" ").trim();
+        if (redacted.length() <= MAX_ERROR) {
+            return redacted;
+        }
+        int end = safeCutEnd(redacted, MAX_ERROR);
+        return redacted.substring(0, end) + "...";
+    }
+
+    /** Never leave a dangling high or low surrogate at the truncation boundary. */
+    private static int safeCutEnd(String value, int end) {
+        int cut = Math.min(end, value.length());
+        while (cut > 0) {
+            char last = value.charAt(cut - 1);
+            if (Character.isHighSurrogate(last)) {
+                cut--;
+            } else if (Character.isLowSurrogate(last)
+                    && (cut < 2 || !Character.isHighSurrogate(value.charAt(cut - 2)))) {
+                cut--;
+            } else {
+                break;
+            }
+        }
+        return cut;
     }
 }

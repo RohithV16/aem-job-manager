@@ -122,11 +122,13 @@ public class RequestCorrelationFilter implements Filter {
         }
     }
 
+    private static final java.util.regex.Pattern RETRY_AFTER =
+            java.util.regex.Pattern.compile("retry after\\s+(\\d+)\\s+seconds");
+
     private static long retryAfterSeconds(ApiException exception) {
         String message = exception == null ? null : exception.getMessage();
         if (message != null) {
-            java.util.regex.Matcher matcher = java.util.regex.Pattern
-                    .compile("retry after\\s+(\\d+)\\s+seconds").matcher(message);
+            java.util.regex.Matcher matcher = RETRY_AFTER.matcher(message);
             if (matcher.find()) {
                 try {
                     return Math.max(1L, Long.parseLong(matcher.group(1)));

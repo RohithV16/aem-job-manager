@@ -111,6 +111,7 @@ fails on missing or rejected credentials (`401`/`403`) before the release build.
 | `MAVEN_CENTRAL_PASSWORD` | Central Portal user token |
 | `GPG_PRIVATE_KEY` | armored private key that signs Maven Central artifacts/POMs and GitHub release assets |
 | `GPG_PASSPHRASE` | passphrase for that key; used by Maven GPG and the GitHub release `.asc` signatures |
+| `RELEASE_DEPLOY_KEY` | write-enabled Deploy Key SSH private key used in `publish` to push commits and tags past the `protect-main` ruleset (check expiry/rotation before releasing) |
 
 ## Maven Central
 
@@ -118,13 +119,14 @@ fails on missing or rejected credentials (`401`/`403`) before the release build.
 
 1. Verify the `io.github.rohithv16` namespace in the Sonatype Central Portal.
 2. Create a GPG key and publish the public key to a keyserver.
-3. Add the four repository secrets above. `actions/setup-java` writes `~/.m2/settings.xml`
+3. Add the five repository secrets above. `actions/setup-java` writes `~/.m2/settings.xml`
    (`server-id: central`), so no settings file or credential is committed. It writes
    `${env.MAVEN_CENTRAL_USERNAME}`/`${env.MAVEN_CENTRAL_PASSWORD}` placeholders rather than the
    values, so both variables must also be set in the publishing step's environment; otherwise
    Central rejects the literal placeholder with `401`.
-4. `GPG_PASSPHRASE` is the fourth repository secret; the workflow passes it to the plugin as
-   `MAVEN_GPG_PASSPHRASE` (preferred; do not commit a `gpg.passphrase`).
+4. `GPG_PASSPHRASE` is the fourth entry in that table; the workflow passes it to the plugin as
+   `MAVEN_GPG_PASSPHRASE` (preferred; do not commit a `gpg.passphrase`). Configure `RELEASE_DEPLOY_KEY`
+   as the write-enabled deploy key secret used by the publish job to push the release commit and tag.
 
 ### What gets published
 
@@ -202,10 +204,14 @@ Eight workflows:
 
 There is deliberately no separate plain full-build workflow: it re-ran the same reactor per commit
 and analyzed nothing, and a fresh runner needs no clean step. Maven Central publishing requires the
-`MAVEN_CENTRAL_*` credentials as repository secrets, and GitHub release signing requires
-`GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`; never publish from a pull request.
+`MAVEN_CENTRAL_*` credentials as repository secrets, GitHub release signing requires
+`GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`, and pushing the release commit/tag requires `RELEASE_DEPLOY_KEY`;
+never publish from a pull request.
 When `maven_central` is selected, missing or rejected credentials fail the release job at the
 preflight validation step before the release build, instead of degrading to a plain package.
+Note also that semantic binary baselining (`bnd-baseline-maven-plugin`) is currently skipped
+(`<skip>true</skip>`, `failOnMissing=false`) in `core/pom.xml`, so exported-package API diffs must be
+checked manually in PR review before cutting a patch release.
 
 ### Release immutability
 
@@ -257,9 +263,10 @@ broken verify cannot publish and a broken publish does not hide a green build:
 Each stage writes its own log to `target/release-gate/<stage>.log` and appends to
 `target/release-gate/stages.jsonl`; only `--stage all` resets `stages.jsonl`, so separate stage runs
 accumulate in one history. `target/release-gate/status.json` is written even when a stage fails.
-There is **no receipt mechanism between stages**: `--stage all` is what guarantees the order and
-stops at the first failing stage. Without `AJM_PUBLISH=1`, `--stage publish` writes the checksums and
-manifest and stops.
+When `AJM_PUBLISH=1`, `scripts/release-gate.sh` enforces `require_publish_preconditions()`: it
+requires a clean git tree plus `PASS` receipts in `target/release-gate/stages.jsonl` for both
+`build` and `verify` matching the current `HEAD` SHA, younger than 24 hours, with non-empty log
+files. Without `AJM_PUBLISH=1`, `--stage publish` writes the checksums and manifest and stops.
 
 The live UI gates (console flows, axe scans, API request specs and visual snapshots against a real
 instance) are deliberately **not** in the Maven build and never run in CI: they need a running local

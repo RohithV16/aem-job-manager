@@ -191,7 +191,7 @@ class JobMapperBranchesTest {
         source.put("a", "b");
         source.put("c", "d");
 
-        JobMapper.Sanitized sanitized = JobMapper.sanitize(source, 2);
+        JobMapper.Sanitized sanitized = JobMapper.sanitize(source, 9);
 
         assertEquals(Map.of("a", "b"), sanitized.properties());
         assertTrue(sanitized.omitted());

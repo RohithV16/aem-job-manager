@@ -67,6 +67,11 @@ class AuditSinkServiceTest {
         when(broken.enabled()).thenThrow(new IllegalStateException("bad sink"));
         assertFalse(service(List.of(broken), Set.of("jcr")).anyEnabledSideSink(),
                 "a sink whose enabled() throws is not enabled");
+
+        AuditSink brokenId = mock(AuditSink.class);
+        when(brokenId.id()).thenThrow(new IllegalStateException("bad id"));
+        assertFalse(service(List.of(brokenId), Set.of("jcr")).anyEnabledSideSink(),
+                "a sink whose id() throws is not enabled");
     }
 
     @Test

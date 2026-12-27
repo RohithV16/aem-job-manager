@@ -307,6 +307,19 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
 
     @Override
     public boolean markApplied(String requestId, String jobId) {
+        return markApplied(requestId, jobId, null);
+    }
+
+    /**
+     * Owner-checked marker write. It rejects a claim that another worker has already reclaimed
+     * before this write reads the node; JCR has no per-property CAS, so a worker suspended across
+     * a stale-lease reclaim can still race the winner inside the read-to-commit window.
+     */
+    public boolean markAppliedOwned(String requestId, String jobId, String owner) {
+        return markApplied(requestId, jobId, owner);
+    }
+
+    private boolean markApplied(String requestId, String jobId, String owner) {
         if (jobId == null || jobId.isBlank()) {
             return true;
         }
@@ -316,7 +329,8 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
         }
         try {
             Resource node = resolver.getResource(path(requestId));
-            if (node == null) {
+            if (node == null
+                    || (owner != null && !ClaimService.isOwnedBy(node.getValueMap(), owner))) {
                 return false;
             }
             Set<String> applied = new LinkedHashSet<>(readApplied(node.getValueMap()));
@@ -348,8 +362,10 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
      * Collapses the applied-item marker and the stored response into a single commit, closing the
      * crash window between {@code markApplied} and {@code complete}.
      *
-     * <p>When a non-null {@code owner} is given, a claim that was stolen by a concurrent reclaim
-     * cannot be completed by the loser: it returns false so the caller fails closed.</p>
+     * <p>When a non-null {@code owner} is given, a claim already reclaimed by a concurrent
+     * claimant is refused before the write: the caller sees false and fails closed. This is a
+     * read-before-commit check, not a per-property CAS, so a caller suspended across a stale-lease
+     * reclaim can still race the winner's commit.</p>
      */
     public boolean completeWithMarker(String requestId, String owner, String jobId,
                                       JobDtos.ActionResponse response) {
@@ -397,13 +413,23 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
 
     @Override
     public boolean markIncomplete(String requestId) {
+        return markIncomplete(requestId, null);
+    }
+
+    /** Owner-checked failure update; refuses a claim whose stored owner differs at read time. */
+    public boolean markIncompleteOwned(String requestId, String owner) {
+        return markIncomplete(requestId, owner);
+    }
+
+    private boolean markIncomplete(String requestId, String owner) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return false;
         }
         try {
             Resource node = resolver.getResource(path(requestId));
-            if (node == null) {
+            if (node == null
+                    || (owner != null && !ClaimService.isOwnedBy(node.getValueMap(), owner))) {
                 return false;
             }
             Map<String, Object> values = new LinkedHashMap<>();
@@ -423,13 +449,23 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
 
     @Override
     public void abandon(String requestId) {
+        abandon(requestId, null);
+    }
+
+    /** Owner-checked release; refuses a claim whose stored owner differs at read time. */
+    public void abandonOwned(String requestId, String owner) {
+        abandon(requestId, owner);
+    }
+
+    private void abandon(String requestId, String owner) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return;
         }
         try {
             Resource node = resolver.getResource(path(requestId));
-            if (node != null) {
+            if (node != null
+                    && (owner == null || ClaimService.isOwnedBy(node.getValueMap(), owner))) {
                 resolver.delete(node);
                 resolver.commit();
             }

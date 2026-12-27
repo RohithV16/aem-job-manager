@@ -236,6 +236,9 @@ public final class Identity {
         }
     }
 
+    private static final java.util.regex.Pattern INVISIBLE_OR_CONTROL =
+            java.util.regex.Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
+
     /**
      * Header values are attacker-influenced when the edge does not strip them. Control characters
      * are removed (so a header cannot forge a newline in an audit row or log line) and the value is
@@ -247,7 +250,7 @@ public final class Identity {
         }
         // Strip every Unicode control/format character and line/paragraph separator: C1 controls,
         // bidi overrides and zero-width joiners are format characters (Cf), not ASCII controls.
-        String cleaned = value.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "").strip();
+        String cleaned = INVISIBLE_OR_CONTROL.matcher(value).replaceAll("").strip();
         if (cleaned.isEmpty()) {
             return null;
         }

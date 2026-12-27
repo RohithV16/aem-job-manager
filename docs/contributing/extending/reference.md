@@ -23,7 +23,8 @@ Map<String, Object> payload = ApiSupport.readPayload(request);
 ```
 
 1. **View gate — `ApiSupport.requireView(request, context)`.** Correlation/rate-limit prechecks can
-   throw `429 TOO_MANY_REQUESTS`. Then, in order: no user or `anonymous` →
+   throw `429 TOO_MANY_REQUESTS` (in-memory per-JVM fixed 60 s window; 60 req/min shared `"scan"`
+   bucket for GETs, 30/min exports, 30/min writes). Then, in order: no user or `anonymous` →
    `401 AUTHENTICATION_REQUIRED`; `Identity.resolve` reads the `sling.sudo` cookie and the
    impersonator claim; `context.capabilities(resolver)` and `!capabilities.canView()` →
    `403` naming `viewerGroups`/`operatorGroups`/`adminGroups`; a non-GET/HEAD/OPTIONS while
@@ -40,10 +41,12 @@ Map<String, Object> payload = ApiSupport.readPayload(request);
 4. **Payload.** `ApiSupport.readPayload(request)` returns `Map<String, Object>` and maps a blank body
    to an empty map. A typed body may use `Json.MAPPER.readValue(...)`, wrapping a parse failure into
    `ApiException.badRequest(...)`. `RequestGuard.readBody` caps the body at 16 KB.
-5. **Role and state checks**, from the capability matrix and settings: `!capabilities.writable()` →
-   `403 JobActionPolicy.READ_ONLY`; `!ApiSupport.isAdmin(capabilities)` → `403` for administrator
-   surfaces (`canViewAudit()` is the audit-read capability, not an admin predicate);
-   `!roleAllowsRedrive(capabilities)` → `403 JobActionPolicy.ROLE_TOO_LOW`;
+5. **Role, topic, and state checks**, from the capability matrix and settings:
+   `!capabilities.writable()` (effective write mode / elevation) → `403 JobActionPolicy.READ_ONLY`;
+   `!ApiSupport.isAdmin(capabilities)` → `403` for administrator surfaces (`canViewAudit()` is the
+   audit-read capability, not an admin predicate); `!roleAllowsRedrive(capabilities)` →
+   `403 JobActionPolicy.ROLE_TOO_LOW`; `ApiSupport.requireTopic(capabilities, topic)` →
+   `403 TOPIC_NOT_PERMITTED` (or `404 NOT_FOUND` on quarantine anti-enumeration lookups);
    `requireReason` / `minReasonLength` → `400`.
 6. **Audit before the mutation where it must fail closed.** The audit helper returns `boolean`;
    `QuarantineServlet.redact` refuses to continue when the intent row could not be written:
@@ -162,7 +165,10 @@ instruction, 0.84 branch, bound to `package`; see
 
 Not enforced, so verify by hand after a deploy: the docs; the `<api>` content node and constant
 name; `ApiSupport.noStore(...)` on success paths (`writeError` already calls it on errors); any new
-repoinit path/ACE not yet in `configGuard.test.ts`
+repoinit path/ACE not yet in `configGuard.test.ts`. Note also that `ArchitectureRulesTest` is a
+source-level regex/import scan: `no_new_layer_dependency` inspects only `import` statements (inline
+FQCNs, reflection, and constant indirection are invisible), and
+`repository_access_stays_in_the_service_tier` checks `contains("ResourceResolver")`.
 (prove it with the `diagnostics.model.json` probe row); the subservice mapping under
 `io.github.rohithv16.aem-job-manager.core:<subservice>`; and whether a new configuration key is
 deliberately overridden in deployment config or intentionally left to the annotation default.

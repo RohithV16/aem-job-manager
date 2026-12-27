@@ -16,7 +16,8 @@ secrets setup, the release gate and readiness limits are in
   analysis are green on the release commit (dispatch `SonarQube` on `main` manually if a
   main-branch analysis is needed).
 - The GPG signing secrets are configured; for a Maven Central release the two Central credentials
-  are configured too, and the Maven Central namespace and GPG key are set up; see
+  are configured too, and the Maven Central namespace and GPG key are set up. The publish job also
+  needs `RELEASE_DEPLOY_KEY` to push the release commit and tag past branch protection; see
   [Required repository secrets](./release-reference.md#required-repository-secrets) and
   [Maven Central setup](./release-reference.md#maven-central).
 - A rollback drill has been recorded this quarter; see [Rollback](#rollback) and run
@@ -144,3 +145,18 @@ version, a SHA-256 per artifact, and the instance state at drill time:
 A rollback is not a downgrade of the *repository*: content written by the newer version (audit rows,
 quarantine records, saved views) stays. State that in the incident record, and prefer disabling a
 feature by config over rolling the bundle back when the data model changed.
+
+### Recovery if publishing fails after Maven Central succeeds
+
+Maven Central publication is automatic and immutable (`autoPublish=true`, `waitUntil=published`). If
+step 8 (`git push`/tag) or step 9 (`gh release create`) fails after Central succeeds:
+
+1. Record the exact `tested_sha` from the `gate` job output and the version published on Central.
+2. If the publish job's release commit or tag exists (locally or on the remote), push that commit
+   and tag `v<version>` directly. Otherwise recreate them from `tested_sha`: check it out, run
+   `mvn -B -ntp versions:set -DnewVersion=<version> -DgenerateBackupPoms=false`, run
+   `CENTRAL_ENABLED=true python3 scripts/update-release-docs.py <version>`, commit
+   `release: v<version>`, create the annotated tag `v<version>`, and push both.
+3. Create the GitHub Release for `v<version>` with the signed/provenance assets (or fix forward with
+   a new patch release), then set `main` to the next `-SNAPSHOT` and commit
+   `chore: begin <next-version>` so `main` does not stay on the released version.

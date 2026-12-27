@@ -23,6 +23,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -162,6 +163,37 @@ class ActionRequestStoreOwnershipTest {
 
         assertFalse(store.claim(ID, "fp", "STOP", "admin", 1),
                 "the loser of a stale-owner CAS must not get a second execution");
+    }
+
+    @Test
+    void ownerCheckedFailureUpdatesDoNotTouchAnotherClaimant() {
+        ActionRequestStoreImpl.ClaimAttempt claim = store.claimAndReadApplied(
+                ID, "fp", "STOP", "admin", 1);
+        assertTrue(claim.claimed());
+
+        assertFalse(store.markIncompleteOwned(ID, "other-pod"));
+        assertEquals(ActionRequestStore.STATUS_IN_PROGRESS,
+                resolver.getResource(PATH).getValueMap().get("status", String.class));
+        store.abandonOwned(ID, "other-pod");
+        assertNotNull(resolver.getResource(PATH), "another owner's claim must not be deleted");
+
+        assertTrue(store.markIncompleteOwned(ID, claim.owner()));
+        assertEquals(ActionRequestStore.STATUS_INCOMPLETE,
+                resolver.getResource(PATH).getValueMap().get("status", String.class));
+        store.abandonOwned(ID, claim.owner());
+        assertNull(resolver.getResource(PATH));
+    }
+
+    @Test
+    void markAppliedOwnedRefusesAStolenClaimAndWritesForTheOwner() {
+        ActionRequestStoreImpl.ClaimAttempt claim = store.claimAndReadApplied(
+                ID, "fp", "STOP", "admin", 1);
+        assertTrue(claim.claimed());
+
+        assertFalse(store.markAppliedOwned(ID, "job-1", "other-pod"));
+        assertTrue(store.markAppliedOwned(ID, "job-1", claim.owner()));
+        assertEquals(Set.of("job-1"), Set.of(resolver.getResource(PATH).getValueMap()
+                .get(ActionRequestStoreImpl.APPLIED_PROPERTY, String[].class)));
     }
 
     private static JobDtos.ActionResponse response() {

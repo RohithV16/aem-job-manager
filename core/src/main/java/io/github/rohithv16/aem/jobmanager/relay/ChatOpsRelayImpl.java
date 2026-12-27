@@ -15,6 +15,8 @@ import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
+import org.osgi.service.component.annotations.ReferencePolicy;
+import org.osgi.service.component.annotations.ReferencePolicyOption;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -93,8 +95,12 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     private AuditService audit;
 
     /** Optional so the write path still works on an instance without the mail service. */
-    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
-    private MessageGatewayService mailer;
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL,
+            policy = ReferencePolicy.DYNAMIC, policyOption = ReferencePolicyOption.GREEDY)
+    private volatile MessageGatewayService mailer;
+
+    private static final java.util.regex.Pattern CN_PATTERN = java.util.regex.Pattern
+            .compile("(?:^|,)CN=([^,]+)", java.util.regex.Pattern.CASE_INSENSITIVE);
 
     /** injectable DNS resolution so pinning and blocklist tests need no real DNS. */
     @FunctionalInterface
@@ -112,6 +118,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     private final AtomicReference<ThreadPoolExecutor> emailExecutor = new AtomicReference<>();
 
     private final AtomicReference<ThreadPoolExecutor> executor = new AtomicReference<>();
+    private volatile boolean deactivated;
 
     private final AtomicLong posted = new AtomicLong();
     private final AtomicLong refused = new AtomicLong();
@@ -154,6 +161,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     @Activate
     void activate() {
+        this.deactivated = false;
         int queueSize = Math.max(1, settings.relayQueueSize());
         ThreadPoolExecutor activatedExecutor = new ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(queueSize), runnable -> {
@@ -175,15 +183,29 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     @Deactivate
     void deactivate() {
+        this.deactivated = true;
+        // Detach both executors before draining so a racing send cannot enqueue or fall back
+        // to an unbounded synchronous SMTP call while shutdown is in progress.
         ThreadPoolExecutor mails = emailExecutor.getAndSet(null);
-        if (mails != null) {
-            mails.shutdownNow();
-        }
         ThreadPoolExecutor current = executor.getAndSet(null);
-        if (current != null) {
-            current.shutdownNow();
-        }
+        drainExecutor(mails);
+        drainExecutor(current);
         webhookCache.set(null);
+    }
+
+    private static void drainExecutor(ThreadPoolExecutor pool) {
+        if (pool == null) {
+            return;
+        }
+        pool.shutdown();
+        try {
+            if (!pool.awaitTermination(2, TimeUnit.SECONDS)) {
+                pool.shutdownNow();
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            pool.shutdownNow();
+        }
     }
 
     @Override
@@ -527,6 +549,10 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     }
 
     private Delivery enqueue(Notification notification) {
+        if (deactivated) {
+            return finish(Outcome.FAILED, "Notification relay is shutting down.",
+                    notification, false);
+        }
         if (!settings.relayEnabled()) {
             return finish(Outcome.DISABLED, "Outbound notifications are disabled.", notification, false);
         }
@@ -542,22 +568,27 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
                     notification, true);
         }
         long enqueuedAt = System.currentTimeMillis();
-        int remaining = reserveSlot(notification.category());
-        if (remaining < 0) {
-            return finish(Outcome.CAP_REACHED, "The notification cap of "
-                    + settings.relayMaxPerInterval() + " per interval is exhausted; nothing was queued.",
-                    notification, true, enqueuedAt);
-        }
         Task task;
         try {
             task = task(notification, targets, enqueuedAt);
         } catch (RuntimeException exception) {
-            // a payload build failure must not consume a rate-limit slot.
-            releaseSlot(notification.category());
+            // Building the payload before reserving ensures a build failure consumes no slot.
             return failure("The notification payload could not be built.", exception);
+        }
+        Long reservation = reserveSlot(notification.category());
+        if (reservation == null) {
+            return finish(Outcome.CAP_REACHED, "The notification cap of "
+                    + settings.relayMaxPerInterval() + " per interval is exhausted; nothing was queued.",
+                    notification, true, enqueuedAt);
         }
         posted.incrementAndGet();
         ThreadPoolExecutor current = executor.get();
+        if (deactivated) {
+            posted.decrementAndGet();
+            releaseSlot(notification.category(), reservation);
+            return finish(Outcome.FAILED, "Notification relay is shutting down.",
+                    notification, false, enqueuedAt);
+        }
         if (current == null) {
             // A unit test that did not run @Activate still exercises the transports directly.
             deliver(task);
@@ -568,8 +599,12 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             current.execute(() -> deliver(task));
         } catch (RejectedExecutionException exception) {
             posted.decrementAndGet();
-            // the queue rejected this summary, so refund its reserved slot.
-            releaseSlot(notification.category());
+            // Refund the exact reserved slot token instead of popping another thread's stamp.
+            releaseSlot(notification.category(), reservation);
+            if (deactivated) {
+                return finish(Outcome.FAILED, "Notification relay is shutting down.",
+                        notification, false, enqueuedAt);
+            }
             return finish(Outcome.QUEUE_FULL,
                     "The notification queue is full; the summary was dropped.", notification, true,
                     enqueuedAt);
@@ -905,16 +940,18 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             int timeout = Math.max(100, settings.relayTimeoutMs());
             ThreadPoolExecutor mails = emailExecutor.get();
             if (mails == null) {
-            // Unit tests that did not run @Activate exercise the gateway directly.
-            gateway.send(email);
+                if (deactivated) {
+                    audit(task.notification(), EMAIL_LABEL, false,
+                            "The notification relay is shutting down; the email was not sent.",
+                            task.enqueuedAt());
+                    noteError("The notification relay is shutting down.");
+                    return false;
+                }
+                // Unit tests that did not run @Activate exercise the gateway directly.
+                gateway.send(email);
             } else {
-                CompletableFuture<Void> pending = CompletableFuture.runAsync(() -> {
-                    try {
-                        gateway.send(email);
-                    } catch (RuntimeException exception) {
-                        throw exception;
-                    }
-                }, mails);
+                CompletableFuture<Void> pending =
+                        CompletableFuture.runAsync(() -> gateway.send(email), mails);
                 try {
                     pending.get(timeout, TimeUnit.MILLISECONDS);
                 } catch (TimeoutException exception) {
@@ -1055,7 +1092,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             if (parts.length < 2) {
                 throw new IOException("Malformed HTTP status line from " + host);
             }
-            return Integer.parseInt(parts[1]);
+            try {
+                return Integer.parseInt(parts[1]);
+            } catch (NumberFormatException exception) {
+                throw new IOException("Malformed HTTP status code from " + host, exception);
+            }
         } finally {
             try {
                 socket.close();
@@ -1065,14 +1106,30 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         }
     }
 
-        /** RFC 6125-style hostname check on the TLS certificate of the pinned connection. */
+    /** RFC 6125-style hostname/IP check on the TLS certificate of the pinned connection. */
     private static boolean certificateMatchesHost(X509Certificate certificate, String host) {
         String lowerHost = host.toLowerCase(java.util.Locale.ROOT);
+        InetAddress literalIp = parseIpLiteral(lowerHost);
         Collection<List<?>> sans = null;
         try {
             sans = certificate.getSubjectAlternativeNames();
         } catch (java.security.cert.CertificateParsingException ignored) {
-        // Fall back to the CN below.
+            // Fall back to the CN below for DNS names only.
+        }
+        if (literalIp != null) {
+            if (sans == null) {
+                return false;
+            }
+            for (List<?> entry : sans) {
+                if (entry.size() >= 2 && entry.get(0) instanceof Integer type && type == 7
+                        && entry.get(1) instanceof String ip) {
+                    InetAddress sanIp = parseIpLiteral(ip);
+                    if (sanIp != null && sanIp.equals(literalIp)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
         if (sans != null) {
             boolean sawDns = false;
@@ -1090,11 +1147,146 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             }
         }
         String subject = certificate.getSubjectX500Principal().getName();
-        java.util.regex.Matcher cn = java.util.regex.Pattern
-                .compile("(?:^|,)CN=([^,]+)", java.util.regex.Pattern.CASE_INSENSITIVE)
-                .matcher(subject);
+        java.util.regex.Matcher cn = CN_PATTERN.matcher(subject);
         return cn.find() && dnsNameMatches(cn.group(1).trim().toLowerCase(java.util.Locale.ROOT),
                 lowerHost);
+    }
+
+    /** Parses an IPv4/IPv6 literal without triggering DNS resolution. */
+    private static InetAddress parseIpLiteral(String host) {
+        if (host == null || host.isBlank()) {
+            return null;
+        }
+        String cleaned = host.startsWith("[") && host.endsWith("]")
+                ? host.substring(1, host.length() - 1)
+                : host;
+        if (cleaned.isEmpty()) {
+            return null;
+        }
+        byte[] bytes = cleaned.indexOf(':') >= 0 ? parseIpv6(cleaned) : parseIpv4(cleaned);
+        if (bytes == null) {
+            return null;
+        }
+        try {
+            return InetAddress.getByAddress(bytes);
+        } catch (UnknownHostException ignored) {
+            return null;
+        }
+    }
+
+    private static byte[] parseIpv4(String text) {
+        String[] parts = text.split("\\.", -1);
+        if (parts.length != 4) {
+            return null;
+        }
+        byte[] bytes = new byte[4];
+        for (int index = 0; index < parts.length; index++) {
+            String part = parts[index];
+            if (part.isEmpty() || part.length() > 3
+                    || (part.length() > 1 && part.charAt(0) == '0')) {
+                return null;
+            }
+            int value = 0;
+            for (int offset = 0; offset < part.length(); offset++) {
+                char ch = part.charAt(offset);
+                if (ch < '0' || ch > '9') {
+                    return null;
+                }
+                value = value * 10 + (ch - '0');
+            }
+            if (value > 255) {
+                return null;
+            }
+            bytes[index] = (byte) value;
+        }
+        return bytes;
+    }
+
+    private static byte[] parseIpv6(String text) {
+        if (text.isEmpty() || text.length() > 45) {
+            return null;
+        }
+        int compression = text.indexOf("::");
+        if (compression >= 0 && text.indexOf("::", compression + 1) >= 0) {
+            return null;
+        }
+        String left = compression >= 0 ? text.substring(0, compression) : text;
+        String right = compression >= 0 ? text.substring(compression + 2) : "";
+        List<Integer> leftGroups = parseIpv6Groups(left, compression < 0);
+        List<Integer> rightGroups = compression >= 0 ? parseIpv6Groups(right, true) : List.of();
+        if (leftGroups == null || rightGroups == null) {
+            return null;
+        }
+        List<Integer> groups = new ArrayList<>(leftGroups);
+        if (compression >= 0) {
+            int zeros = 8 - leftGroups.size() - rightGroups.size();
+            if (zeros < 1) {
+                return null;
+            }
+            for (int index = 0; index < zeros; index++) {
+                groups.add(0);
+            }
+        }
+        groups.addAll(rightGroups);
+        if (groups.size() != 8) {
+            return null;
+        }
+        byte[] bytes = new byte[16];
+        for (int index = 0; index < groups.size(); index++) {
+            int value = groups.get(index);
+            bytes[index * 2] = (byte) (value >>> 8);
+            bytes[index * 2 + 1] = (byte) value;
+        }
+        return bytes;
+    }
+
+    private static List<Integer> parseIpv6Groups(String side, boolean allowIpv4Tail) {
+        List<Integer> groups = new ArrayList<>();
+        if (side.isEmpty()) {
+            return groups;
+        }
+        String[] tokens = side.split(":", -1);
+        for (int index = 0; index < tokens.length; index++) {
+            String token = tokens[index];
+            if (token.isEmpty()) {
+                return null;
+            }
+            if (allowIpv4Tail && index == tokens.length - 1 && token.indexOf('.') >= 0) {
+                byte[] ipv4 = parseIpv4(token);
+                if (ipv4 == null) {
+                    return null;
+                }
+                groups.add(((ipv4[0] & 0xff) << 8) | (ipv4[1] & 0xff));
+                groups.add(((ipv4[2] & 0xff) << 8) | (ipv4[3] & 0xff));
+                continue;
+            }
+            if (token.length() > 4) {
+                return null;
+            }
+            int value = 0;
+            for (int offset = 0; offset < token.length(); offset++) {
+                int digit = hexDigit(token.charAt(offset));
+                if (digit < 0) {
+                    return null;
+                }
+                value = (value << 4) | digit;
+            }
+            groups.add(value);
+        }
+        return groups;
+    }
+
+    private static int hexDigit(char ch) {
+        if (ch >= '0' && ch <= '9') {
+            return ch - '0';
+        }
+        if (ch >= 'a' && ch <= 'f') {
+            return ch - 'a' + 10;
+        }
+        if (ch >= 'A' && ch <= 'F') {
+            return ch - 'A' + 10;
+        }
+        return -1;
     }
 
     private static boolean dnsNameMatches(String pattern, String host) {
@@ -1177,6 +1369,9 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         if (scheme == null || host == null || host.isEmpty() || uri.getUserInfo() != null) {
             return false;
         }
+        if (containsControlChar(uri.getRawPath()) || containsControlChar(uri.getRawQuery())) {
+            return false;
+        }
         if (!"https".equalsIgnoreCase(scheme)) {
             return "http".equalsIgnoreCase(scheme)
                     && allowPrivateHostsForTests
@@ -1186,6 +1381,19 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             return true;
         }
         return isPublicHost(host, rejectUnresolvable);
+    }
+
+    private static boolean containsControlChar(String value) {
+        if (value == null) {
+            return false;
+        }
+        for (int index = 0; index < value.length(); index++) {
+            char ch = value.charAt(index);
+            if (ch < 0x20 || ch == 0x7f) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String normaliseHost(String host) {
@@ -1253,32 +1461,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     }
 
     private static boolean isIpLiteral(String host) {
-        if (host == null || host.isEmpty()) {
-            return false;
-        }
-        String candidate = host.startsWith("[") && host.endsWith("]")
-                ? host.substring(1, host.length() - 1) : host;
-        if (candidate.contains(":")) {
-            return true;
-        }
-        String[] parts = candidate.split("\\.", -1);
-        if (parts.length != 4) {
-            return false;
-        }
-        for (String part : parts) {
-            if (part.isEmpty() || part.length() > 3) {
-                return false;
-            }
-            for (int i = 0; i < part.length(); i++) {
-                if (!Character.isDigit(part.charAt(i))) {
-                    return false;
-                }
-            }
-            if (Integer.parseInt(part) > 255) {
-                return false;
-            }
-        }
-        return true;
+        return parseIpLiteral(host) != null;
     }
 
     private static boolean isBlockedAddress(InetAddress address) {
@@ -1387,32 +1570,38 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     }
 
     /**
-     * Reserves one slot inside the rolling interval. Returns the remaining allowance, or -1 when the
-     * cap is exhausted. Synchronised on the deque: two concurrent writes must not both take the
-     * last slot.
+     * Reserves one slot inside the rolling interval. Returns the reservation token for
+     * {@link #releaseSlot}, or null when the cap is exhausted. Synchronised on the deque: two
+     * concurrent writes must not both take the last slot.
      */
-    private int reserveSlot(Category category) {
+    private Long reserveSlot(Category category) {
         Deque<Long> categoryStamps = category == Category.FAILURE ? failureStamps : this.stamps;
-        long now = System.currentTimeMillis();
-        long windowMs = Math.max(5, settings.relayIntervalSeconds()) * 1000L;
+        long now = System.nanoTime();
+        long windowNanos = Math.max(5, settings.relayIntervalSeconds()) * 1_000_000_000L;
         int cap = Math.max(1, settings.relayMaxPerInterval());
         synchronized (categoryStamps) {
-            while (!categoryStamps.isEmpty() && now - categoryStamps.peekFirst() >= windowMs) {
+            while (!categoryStamps.isEmpty() && now - categoryStamps.peekFirst() >= windowNanos) {
                 categoryStamps.pollFirst();
             }
             if (categoryStamps.size() >= cap) {
-                return -1;
+                return null;
             }
-            categoryStamps.addLast(now);
-            return cap - categoryStamps.size();
+            Long previous = categoryStamps.peekLast();
+            long tokenValue = previous != null && now <= previous ? previous + 1L : now;
+            Long token = Long.valueOf(tokenValue);
+            categoryStamps.addLast(token);
+            return token;
         }
     }
 
-        /** best-effort refund of the most recently reserved slot on FAILED/QUEUE_FULL. */
-    private void releaseSlot(Category category) {
+    /** Refund the exact slot token reserved by the caller on QUEUE_FULL or shutdown. */
+    private void releaseSlot(Category category, Long token) {
+        if (token == null) {
+            return;
+        }
         Deque<Long> categoryStamps = category == Category.FAILURE ? failureStamps : this.stamps;
         synchronized (categoryStamps) {
-            categoryStamps.pollLast();
+            categoryStamps.removeLastOccurrence(token);
         }
     }
 
@@ -1422,11 +1611,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     private int remaining(Category category) {
         Deque<Long> categoryStamps = category == Category.FAILURE ? failureStamps : this.stamps;
-        long now = System.currentTimeMillis();
-        long windowMs = Math.max(5, settings.relayIntervalSeconds()) * 1000L;
+        long now = System.nanoTime();
+        long windowNanos = Math.max(5, settings.relayIntervalSeconds()) * 1_000_000_000L;
         int cap = Math.max(1, settings.relayMaxPerInterval());
         synchronized (categoryStamps) {
-            while (!categoryStamps.isEmpty() && now - categoryStamps.peekFirst() >= windowMs) {
+            while (!categoryStamps.isEmpty() && now - categoryStamps.peekFirst() >= windowNanos) {
                 categoryStamps.pollFirst();
             }
             return cap - categoryStamps.size();

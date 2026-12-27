@@ -395,9 +395,10 @@ export interface PinnedJobView extends PinEntry {
 
 /**
  * Live state for every pin (#10), sharing the detail query key so a pin and its open detail
- * are the same cache entry. Polling uses max(10 s, the operator's auto-refresh cadence) while
+ * are the same cache entry. Polling uses max(20 s, the operator's auto-refresh cadence) while
  * non-terminal, and stops when the tab is hidden, auto-refresh is off, or the session has expired —
- * so the MAX_PINS watch list cannot approach the server's 60/min scan rate limit.
+ * so 20 pinned jobs already consume the server's 60/min scan budget and combined polling can
+ * exceed it.
  */
 export function usePinnedJobs(
   pins: readonly PinEntry[],

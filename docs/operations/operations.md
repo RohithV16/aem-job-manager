@@ -80,7 +80,10 @@ Enable DEBUG on that logger in Log Support for an access trail. The response car
 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`; an unsafe value is replaced by a UUID. Body idempotency keys
 follow their endpoint contracts: `POST /api/action` and `/api/trigger` require a UUID and record it
 as `metadata.idempotencyKey`, while quarantine redrive accepts up to 128 characters (an invalid or
-reused-for-another-record key is handled as documented under the stores below).
+reused-for-another-record key is handled as documented under the stores below). The filter also
+enforces per-user API rate limiting via `ApiSupport.enforceRateLimit(...)`, short-circuiting with
+`429 TOO_MANY_REQUESTS` and a `Retry-After` header (see
+[API reference](../reference/api.md) for the per-JVM limits).
 
 ### Console health report
 
@@ -118,7 +121,9 @@ first call or after the cache expires. There is no background sampler; `/api/que
 the CSV, console health rows and diagnostics all read the board, so a request at most pays for one
 sample per cache window (50 waiting jobs per topic, 16 topics per queue). The board carries `stale`,
 `ageMs`, `staleAfterMs` and `sampleDurationMs`; a failed sample records an `UNKNOWN`, `stale:true`
-board that is reused until the cache window passes, and the health row is UNKNOWN.
+board that is reused until the cache window passes (there is no shorter backoff on failure, so
+raising `queueBoardStaleAfterSeconds` extends outage blindness after a transient exception), and
+the health row is UNKNOWN.
 
 Queue topics configured with Sling wildcards (`*`, a trailing `*` such as `com/acme/*`, or a trailing
 `.` package matcher) are never passed to `JobManager.findJobs` literally: the board samples all topics
@@ -133,14 +138,15 @@ Per queue the board also reports depth, active count, derived arrival/completion
 p50/p95/oldest (p95 needs at least 20 samples), average service time, drain ETA (absent when nothing
 is waiting or the completion rate is unknown/zero), and a `stalled` badge when work is waiting and
 nothing completed since the previous sample. Burn-rate windows (5 m and 60 m) are fixed 60-slot
-rings per queue; state is capped at 64 queues and the sample at 50 jobs per topic / 16 topics per
+rings per queue; state is capped at 64 queues (retired/ephemeral queue names are not evicted
+until bundle restart) and the sample at 50 jobs per topic / 16 topics per
 queue. Stall detection needs two samples; because sampling is on demand, a stopped consumer becomes
 visible when the board is read again after the cache window (`queueBoardStaleAfterSeconds`, default
 180 s). Drain ETA is clamped at 30 days (`drainEtaCapped=true`, UI renders `> 30 d`).
 `/api/queue.csv` exports the same rows and sets `X-Queue-Slo-State`, `X-Queue-Board-Stale`,
 `X-Queue-Board-Age-Ms`, `X-Queue-Board-Truncated` and, when the board carries notes,
-`X-Queue-Board-Notes` (header-safe sanitized text). A successful export records an `EXPORT` audit
-event when `auditExports` is enabled.
+`X-Queue-Board-Notes` (header-safe sanitized text). A successful export always records an `EXPORT`
+audit event (`auditExports` is fixed on in this build).
 
 ### Audit sinks and retention
 
@@ -173,7 +179,9 @@ run independently deletes console idempotency records older than `requestRetenti
 and calls `ElevationService.lapsed()` to read lapsed elevation records, audits one `ELEVATION` /
 `EXPIRED` row per lapsed holder, and clears each record with `clearLapsed(state)` only after its
 row is stored (revoked records are cleared by `clearRevoked()` without an `EXPIRED` row). Request cleanup records its own `RETENTION` outcome (`OK`) only when records are removed, or `ERROR` when the retention setting cannot be read or the store sweep fails; a zero-removal run writes no `RETENTION` row. The same run also calls `QuarantineService.evict()` in an isolated sweep;
-a failure in any sweep never skips the others. There is no manual purge endpoint, console control or
+a failure in any sweep never skips the others, though any sweep failure (`failures > 0`) returns
+`failed()` so the Sling queue retries all four sweeps (producing duplicate `PURGE` rows until the
+failing sweep is resolved). There is no manual purge endpoint, console control or
 relay path: the Audit and Admin views only display the configured retention window. Tamper evidence
 is the external NDJSON copy, not the JCR store.
 
@@ -263,7 +271,7 @@ are never browser-cached (`Cache-Control: no-store, private`); the UI virtualize
 Auto-refresh (off / 5 / 10 / 30 / 60 s, default 30 s) applies to the job list, open job detail and
 pinned jobs; list polling shortens to at most 5 s while active or queued jobs exist, an open
 non-terminal detail polls at 5–10 s scaled by the preference, and pinned jobs poll at
-max(10 s, the preference). Those queries pause while the tab is hidden and stop when auto-refresh
+max(20 s, the preference). Those queries pause while the tab is hidden and stop when auto-refresh
 is off. The queue board is read once per static About visit without a background interval. Audit
 reads are capped at 90 days per query. See
 [configuration.md](../getting-started/configuration.md#tuning-and-storage-limits).

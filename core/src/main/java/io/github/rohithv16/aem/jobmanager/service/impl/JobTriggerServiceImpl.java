@@ -125,6 +125,7 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         String requestId = requestId(command.requestId());
         String fingerprint = fingerprint(command, topic, params, removeKeys);
         Map<String, Object> payload = buildPayload(command, topic, params, removeKeys);
+        String owner = null;
         if (requestId != null) {
             // Stamp the created job with the request identity so a retry after a failed applied
             // marker or completion write can recover it instead of creating a duplicate.
@@ -134,28 +135,37 @@ public class JobTriggerServiceImpl implements JobTriggerService {
             if (!claim.proceed()) {
                 return claim.result();
             }
+            owner = claim.owner();
         }
 
         Job created = createTriggerJob(topic, payload);
         if (created == null) {
             if (requestId != null) {
-                requestStore.abandon(requestId);
+                abandonClaim(requestId, owner);
             }
             throw new ApiException(503, "JOB_CREATE_FAILED",
                     "The job manager did not accept the job, so nothing was triggered. Retry is safe.");
         }
         String createdJobId = created.getId();
         if (requestId != null) {
-            if (!requestStore.markApplied(requestId, createdJobId)) {
-                requestStore.markIncomplete(requestId);
-                throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
-                        "The job was created (" + createdJobId + ") but its progress could not be "
-                                + "recorded. Retry with the same requestId: it will return this job "
-                                + "instead of creating another.");
-            }
-            completeOrFail(requestId, topic, createdJobId);
+            markAppliedOrFail(requestId, createdJobId, owner);
+            completeOrFail(requestId, topic, createdJobId, owner);
         }
         return new TriggerResult(createdJobId, topic, false);
+    }
+
+    private void markAppliedOrFail(String requestId, String createdJobId, String owner) {
+        boolean marked = requestStore instanceof ActionRequestStoreImpl impl && owner != null
+                ? impl.markAppliedOwned(requestId, createdJobId, owner)
+                : requestStore.markApplied(requestId, createdJobId);
+        if (!marked) {
+            ApiException failure = new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                    "The job was created (" + createdJobId + ") but its progress could not be "
+                            + "recorded. Check the job list; use a new requestId before triggering "
+                            + "again.");
+            recordFailureState(requestId, owner, failure);
+            throw failure;
+        }
     }
 
     private Map<String, Object> buildPayload(TriggerCommand command, String topic,
@@ -181,6 +191,36 @@ public class JobTriggerServiceImpl implements JobTriggerService {
     }
 
     private ClaimOutcome claimTrigger(String requestId, String fingerprint, String topic, String user) {
+        if (requestStore instanceof ActionRequestStoreImpl impl) {
+            ActionRequestStoreImpl.ClaimAttempt attempt;
+            try {
+                attempt = impl.claimAndReadApplied(requestId, fingerprint, JOB_TRIGGER, user, 1);
+            } catch (RuntimeException exception) {
+                LOG.warn("Trigger request store unavailable for {}", requestId, exception);
+                throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                        "The request could not be recorded, so no job was triggered.");
+            }
+            if (!attempt.claimed()) {
+                return new ClaimOutcome(false,
+                        replayOrRefuse(requestId, fingerprint, topic), null);
+            }
+            String owner = attempt.owner();
+            if (!attempt.applied().isEmpty()) {
+                String createdJobId = attempt.applied().iterator().next();
+                completeOrFail(requestId, topic, createdJobId, owner);
+                return new ClaimOutcome(false,
+                        new TriggerResult(createdJobId, topic, true), owner);
+            }
+            Job recovered = findTriggeredJob(requestId, fingerprint, topic, attempt.hadPrior());
+            if (recovered != null) {
+                String createdJobId = recovered.getId();
+                markAppliedOrFail(requestId, createdJobId, owner);
+                completeOrFail(requestId, topic, createdJobId, owner);
+                return new ClaimOutcome(false,
+                        new TriggerResult(createdJobId, topic, true), owner);
+            }
+            return new ClaimOutcome(true, null, owner);
+        }
         ActionRequestStore.Entry prior = requestStore.find(requestId);
         boolean claimed;
         try {
@@ -191,7 +231,7 @@ public class JobTriggerServiceImpl implements JobTriggerService {
                     "The request could not be recorded, so no job was triggered.");
         }
         if (!claimed) {
-            return new ClaimOutcome(false, replayOrRefuse(requestId, fingerprint, topic));
+            return new ClaimOutcome(false, replayOrRefuse(requestId, fingerprint, topic), null);
         }
         Set<String> alreadyApplied;
         try {
@@ -215,18 +255,19 @@ public class JobTriggerServiceImpl implements JobTriggerService {
             // An earlier attempt created the job but died before storing the result: the
             // marker is the created job id, and re-creating would fire the work twice.
             String createdJobId = alreadyApplied.iterator().next();
-            completeOrFail(requestId, topic, createdJobId);
-            return new ClaimOutcome(false, new TriggerResult(createdJobId, topic, true));
+            completeOrFail(requestId, topic, createdJobId, null);
+            return new ClaimOutcome(false, new TriggerResult(createdJobId, topic, true), null);
         }
         Job recovered = findTriggeredJob(requestId, fingerprint, topic, prior != null);
         if (recovered != null) {
             // The earlier attempt created the job but failed to record its marker (or the claim
             // was reclaimed after going stale). Recover by lineage instead of creating a duplicate.
             String createdJobId = recovered.getId();
-            completeOrFail(requestId, topic, createdJobId);
-            return new ClaimOutcome(false, new TriggerResult(createdJobId, topic, true));
+            markAppliedOrFail(requestId, createdJobId, null);
+            completeOrFail(requestId, topic, createdJobId, null);
+            return new ClaimOutcome(false, new TriggerResult(createdJobId, topic, true), null);
         }
-        return new ClaimOutcome(true, null);
+        return new ClaimOutcome(true, null, null);
     }
 
     private Job findTriggeredJob(String requestId, String fingerprint, String topic,
@@ -243,16 +284,17 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         if (!reclaimed) {
             return null;
         }
-        for (JobManager.QueryType type : List.of(JobManager.QueryType.ALL,
-                JobManager.QueryType.ACTIVE, JobManager.QueryType.QUEUED,
-                JobManager.QueryType.HISTORY, JobManager.QueryType.SUCCEEDED,
-                JobManager.QueryType.ERROR, JobManager.QueryType.STOPPED,
-                JobManager.QueryType.GIVEN_UP, JobManager.QueryType.DROPPED)) {
+        boolean primaryConclusive = true;
+        for (JobManager.QueryType type : List.of(
+                JobManager.QueryType.ALL, JobManager.QueryType.HISTORY)) {
             try {
                 java.util.Collection<Job> candidates = jobManager.findJobs(type, topic,
                         RECOVERY_SCAN_LIMIT, (Map<String, Object>[]) null);
                 if (candidates == null) {
                     continue;
+                }
+                if (candidates.size() >= RECOVERY_SCAN_LIMIT) {
+                    primaryConclusive = false;
                 }
                 for (Job candidate : candidates) {
                     if (matchesTrigger(candidate, requestId, fingerprint)) {
@@ -260,8 +302,45 @@ public class JobTriggerServiceImpl implements JobTriggerService {
                     }
                 }
             } catch (RuntimeException exception) {
+                primaryConclusive = false;
                 LOG.debug("Trigger recovery scan failed for {} in {}", requestId, type, exception);
             }
+        }
+        if (primaryConclusive) {
+            return null;
+        }
+        // ALL/HISTORY share one bounded window; when a busy mixed-state topic fills it,
+        // check each state's own window before concluding no earlier job exists.
+        boolean fallbackConclusive = true;
+        for (JobManager.QueryType type : List.of(
+                JobManager.QueryType.ACTIVE, JobManager.QueryType.QUEUED,
+                JobManager.QueryType.SUCCEEDED, JobManager.QueryType.ERROR,
+                JobManager.QueryType.STOPPED, JobManager.QueryType.GIVEN_UP,
+                JobManager.QueryType.DROPPED)) {
+            try {
+                java.util.Collection<Job> candidates = jobManager.findJobs(type, topic,
+                        RECOVERY_SCAN_LIMIT, (Map<String, Object>[]) null);
+                if (candidates == null) {
+                    continue;
+                }
+                if (candidates.size() >= RECOVERY_SCAN_LIMIT) {
+                    fallbackConclusive = false;
+                }
+                for (Job candidate : candidates) {
+                    if (matchesTrigger(candidate, requestId, fingerprint)) {
+                        return candidate;
+                    }
+                }
+            } catch (RuntimeException exception) {
+                fallbackConclusive = false;
+                LOG.debug("Trigger recovery scan failed for {} in {}", requestId, type, exception);
+            }
+        }
+        if (!fallbackConclusive) {
+            throw new ApiException(503, "REQUEST_RECOVERY_INCOMPLETE",
+                    "An earlier attempt may have triggered this job, but the bounded recovery scan "
+                            + "could not rule it out; no duplicate job was created. Retry the same "
+                            + "requestId later.");
         }
         return null;
     }
@@ -281,21 +360,65 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         }
     }
 
-    private record ClaimOutcome(boolean proceed, TriggerResult result) {
+    private record ClaimOutcome(boolean proceed, TriggerResult result, String owner) {
     }
 
     /** Stores the synthetic action response the replay path reads the created id back from. */
-    private void completeOrFail(String requestId, String topic, String createdJobId) {
+    private void completeOrFail(String requestId, String topic, String createdJobId, String owner) {
         JobDtos.ActionOutcome outcome = new JobDtos.ActionOutcome(null, JOB_TRIGGER, "CREATED",
                 "Triggered job " + createdJobId + " on topic " + topic, createdJobId, true, true,
                 "OK", null, null, false);
         JobDtos.ActionResponse response = new JobDtos.ActionResponse(List.of(outcome), true,
                 "Job triggered.", new JobDtos.ActionSummary(1, 0, 0), false);
-        if (!requestStore.complete(requestId, response)) {
-            requestStore.markIncomplete(requestId);
-            throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
-                    "The job was created (" + createdJobId + ") but its result could not be recorded. "
-                            + "Retry with the same requestId: it will return this job instead of creating another.");
+        boolean stored;
+        try {
+            if (requestStore instanceof ActionRequestStoreImpl impl && owner != null) {
+                stored = impl.completeWithMarker(requestId, owner, createdJobId, response);
+            } else {
+                stored = requestStore.complete(requestId, response);
+            }
+        } catch (RuntimeException exception) {
+            ApiException failure = completionFailure(createdJobId);
+            failure.addSuppressed(exception);
+            recordFailureState(requestId, owner, failure);
+            throw failure;
+        }
+        if (!stored) {
+            ApiException failure = completionFailure(createdJobId);
+            recordFailureState(requestId, owner, failure);
+            throw failure;
+        }
+    }
+
+    private static ApiException completionFailure(String createdJobId) {
+        return new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                "The job was created (" + createdJobId + ") but its result could not be recorded. "
+                        + "Retry with the same requestId: it will return this job instead of creating another.");
+    }
+
+    private void recordFailureState(String requestId, String owner, RuntimeException original) {
+        try {
+            if (requestStore instanceof ActionRequestStoreImpl impl && owner != null) {
+                impl.markIncompleteOwned(requestId, owner);
+            } else {
+                requestStore.markIncomplete(requestId);
+            }
+        } catch (RuntimeException updateFailure) {
+            original.addSuppressed(updateFailure);
+            LOG.warn("Unable to record the failure state of trigger request {}", requestId,
+                    updateFailure);
+        }
+    }
+
+    private void abandonClaim(String requestId, String owner) {
+        try {
+            if (requestStore instanceof ActionRequestStoreImpl impl && owner != null) {
+                impl.abandonOwned(requestId, owner);
+            } else {
+                requestStore.abandon(requestId);
+            }
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to abandon trigger request {}", requestId, exception);
         }
     }
 
@@ -331,7 +454,14 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         if (jobId == null || jobId.isBlank()) {
             throw ApiException.badRequest("A job id is required.");
         }
-        Job job = jobManager.getJobById(jobId.trim());
+        String trimmed = jobId.trim();
+        // Validate before calling Sling's getJobById, which concatenates the id unescaped into an
+        // XPath predicate. Return the same 404 as missing or out-of-scope ids.
+        if (!JobIds.isValid(trimmed)) {
+            throw new ApiException(404, "JOB_NOT_FOUND",
+                    "No job with that id exists on this instance; it may have expired from the retained history.");
+        }
+        Job job = jobManager.getJobById(trimmed);
         if (job == null || (catalog != null && catalog.isHidden(job.getTopic()))
                 || capabilities == null
                 || !TopicPolicy.allows(capabilities.topicPrefixes(), job.getTopic())) {

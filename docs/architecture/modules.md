@@ -101,6 +101,13 @@ the release profile, a GPG signature per artifact plus sources/javadoc jars for 
 credentials in CI as secrets — never in the POM. The full setup is in
 [Release reference — Maven Central](../contributing/release-reference.md#maven-central).
 
+## Upgrade and uninstall persistence
+
+In Cloud Manager pipelines and local package upgrades, replacing `aem-job-manager.all` preserves
+runtime data under `/var/aem-job-manager` and shared views under `/conf/aem-job-manager`. Full
+uninstall requires removing scheduled jobs and any retained `/var` or `/conf` data manually if
+desired (see [Operations](../operations/operations.md)).
+
 ## Brand assets
 
 `docs/website-assets/` holds the canonical product icon, banner, dashboard and console screenshots

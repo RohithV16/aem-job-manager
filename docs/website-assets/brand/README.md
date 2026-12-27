@@ -44,9 +44,9 @@ the banner on purpose — a number in a shipped image goes stale and nothing fai
 ## Changing direction
 
 Ten directions were drawn for this pack (monogram, queue gates, terminal, blueprint, isometric,
-control room, Swiss, modern SaaS, line art, AEM native); the sources live in the session scratch
-directory under `ajm-brand/candidates/`, one folder per direction, each with `icon.svg`,
-`cq-icon.svg`, `banner.svg`, rendered PNGs and a `NOTES.md`. To adopt another direction:
+control room, Swiss, modern SaaS, line art, AEM native); candidate source archives are not stored
+in the repository — `icons.html` is the in-repo visual reference. To adopt another direction from a
+local candidate directory:
 
 ```bash
 C=<candidate dir>

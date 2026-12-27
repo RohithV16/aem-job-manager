@@ -340,4 +340,218 @@ class JobMapperRedactionTest {
         assertFalse(redacted.containsKey("nope"));
         assertTrue(source.containsKey("payload"), "the input map is not mutated");
     }
+
+    @Test
+    void sanitizeMarksOmittedWhenNonStringPropertyIsTruncated() {
+        String longElement = "x".repeat(4_500);
+        Map<String, Object> source = Map.of("items", List.of(longElement));
+
+        JobMapper.Sanitized sanitized = JobMapper.sanitize(source, 32_768, List.of());
+
+        assertTrue(sanitized.omitted());
+        assertTrue(((String) sanitized.properties().get("items")).endsWith("…"));
+    }
+
+    @Test
+    void sanitizeMarksAStringOneCharacterOverTheLimitOmitted() {
+        Map<String, Object> source = Map.of("value", "x".repeat(4_000) + "y");
+
+        JobMapper.Sanitized sanitized = JobMapper.sanitize(source, 32_768, List.of());
+
+        assertTrue(sanitized.omitted());
+        assertEquals(4_001, ((String) sanitized.properties().get("value")).length());
+    }
+
+    @Test
+    void sanitizeKeepsAStringAtTheExactLimit() {
+        String exact = "x".repeat(4_000);
+
+        JobMapper.Sanitized sanitized = JobMapper.sanitize(Map.of("value", exact), 32_768, List.of());
+
+        assertFalse(sanitized.omitted());
+        assertEquals(exact, sanitized.properties().get("value"));
+    }
+
+    @Test
+    void topLevelEscapedStringsCountTheirJsonEscapingAgainstTheBudget() throws Exception {
+        Map<String, Object> source = new LinkedHashMap<>();
+        for (int index = 0; index < 8; index++) {
+            source.put("p" + index, "\"".repeat(4_000));
+        }
+
+        JobMapper.Sanitized sanitized = JobMapper.sanitize(source, 32_768, List.of());
+
+        assertTrue(sanitized.omitted());
+        assertTrue(Json.MAPPER.writeValueAsString(sanitized.properties())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 32_768);
+    }
+
+    @Test
+    void containersKeepTheirClosingDelimitersAfterEntriesAreRedacted() {
+        Map<Object, Object> collision = new LinkedHashMap<>();
+        collision.put("password", "duplicate-secret");
+        collision.put(new StringBuilder("password"), "other-secret");
+        Map<Object, Object> patterned = new LinkedHashMap<>();
+        patterned.put(new StringBuilder("customField"), "patterned-secret");
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("payload", Map.of("password", "x"));
+        source.put("items", List.of("password=abc"));
+        source.put("bare", collision);
+        source.put("patterned", patterned);
+
+        Map<String, Object> properties = properties(source, List.of(glob("*custom*")));
+        assertEquals("{password=[REDACTED]}", properties.get("payload"));
+        assertEquals("[password=[redacted]]", properties.get("items"));
+        assertEquals("{password=[REDACTED]}", properties.get("bare"));
+        assertEquals("{customField=[REDACTED]}", properties.get("patterned"));
+
+        JobMapper.Sanitized sanitized =
+                JobMapper.sanitize(source, 32_768, List.of(glob("*custom*")));
+        assertEquals("{password=[REDACTED]}", sanitized.properties().get("payload"));
+        assertEquals("[password=[redacted]]", sanitized.properties().get("items"));
+        assertEquals("{password=[REDACTED]}", sanitized.properties().get("bare"));
+        assertEquals("{customField=[REDACTED]}", sanitized.properties().get("patterned"));
+    }
+
+    @Test
+    void credentialBearingStringMapKeysAreRedactedInFormattingAndSanitize() {
+        Map<String, Object> stringKeys = new LinkedHashMap<>();
+        stringKeys.put("password=hunter2", "v");
+        stringKeys.put("Bearer abc123", "v");
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("secretKeys", stringKeys);
+
+        Map<String, Object> properties = properties(source, List.of());
+        assertFalse(String.valueOf(properties.get("secretKeys")).contains("hunter2"));
+        assertFalse(String.valueOf(properties.get("secretKeys")).contains("abc123"));
+
+        JobMapper.Sanitized sanitized = JobMapper.sanitize(source, 32_768, List.of());
+        assertFalse(String.valueOf(sanitized.properties().get("secretKeys")).contains("hunter2"));
+        assertFalse(String.valueOf(sanitized.properties().get("secretKeys")).contains("abc123"));
+    }
+
+    @Test
+    void topLevelNamesCountTheirJsonEscapingAgainstTheBudget() throws Exception {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("\u0001".repeat(1_000) + "0", "v");
+        source.put("\u0001".repeat(1_000) + "1", "v");
+
+        JobMapper.Sanitized sanitized = JobMapper.sanitize(source, 7_000, List.of());
+        assertTrue(sanitized.omitted());
+        assertEquals(1, sanitized.properties().size());
+        assertTrue(Json.MAPPER.writeValueAsString(sanitized.properties())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 7_000);
+
+        JobMapper.TypedSanitized typed = JobMapper.sanitizeTyped(source, 7_000, List.of());
+        assertTrue(typed.omitted());
+        assertEquals(1, typed.properties().size());
+        assertTrue(Json.MAPPER.writeValueAsString(typed.properties())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 7_000);
+    }
+
+    @Test
+    void malformedSurrogateRunsAtTheTruncationBoundaryAreRemoved() {
+        String highs = "a".repeat(3_998) + "\uD83D\uD83D\uD83D" + "b";
+        String low = "a".repeat(3_999) + "\uDC00" + "b";
+
+        String storedHighs = (String) JobMapper.sanitize(Map.of("value", highs), 32_768, List.of())
+                .properties().get("value");
+        String storedLow = (String) JobMapper.sanitize(Map.of("value", low), 32_768, List.of())
+                .properties().get("value");
+
+        assertTrue(storedHighs.endsWith("…"));
+        assertEquals(3_999, storedHighs.length());
+        assertNoLoneSurrogate(storedHighs);
+        assertTrue(storedLow.endsWith("…"));
+        assertEquals(4_000, storedLow.length());
+        assertNoLoneSurrogate(storedLow);
+    }
+
+    @Test
+    void sanitizeRedactsCredentialsInFormattedNonStringValues() {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("builder", new StringBuilder("password=secret"));
+        source.put("custom", new Object() {
+            @Override
+            public String toString() {
+                return "token=abc";
+            }
+        });
+
+        JobMapper.Sanitized sanitized = JobMapper.sanitize(source, 32_768, List.of());
+
+        assertEquals("password=[redacted]", sanitized.properties().get("builder"));
+        assertEquals("token=[redacted]", sanitized.properties().get("custom"));
+    }
+
+    @Test
+    void formattedNonStringPropertiesAreStillScrubbedForCredentials() {
+        Job job = mock(Job.class);
+        when(job.getId()).thenReturn("job-1");
+        when(job.getTopic()).thenReturn("com/acme/import");
+        when(job.getJobState()).thenReturn(Job.JobState.ERROR);
+        when(job.getPropertyNames()).thenReturn(new LinkedHashSet<>(Set.of("note")));
+        when(job.getProperty("note")).thenReturn(new StringBuilder("password=secret"));
+
+        Map<String, Object> properties = JobMapper.toDto(job, null, true, admin(),
+                settings(DEFAULT_PATTERNS)).properties();
+
+        assertEquals("password=[redacted]", properties.get("note"));
+    }
+
+    @Test
+    void sensitivePropertiesAreRedactedWithoutReadingTheirValue() {
+        Job job = mock(Job.class);
+        when(job.getId()).thenReturn("job-1");
+        when(job.getTopic()).thenReturn("com/acme/import");
+        when(job.getJobState()).thenReturn(Job.JobState.ERROR);
+        when(job.getPropertyNames()).thenReturn(new LinkedHashSet<>(Set.of("token")));
+        when(job.getProperty("token")).thenThrow(new IllegalStateException("must not read"));
+
+        Map<String, Object> properties = JobMapper.toDto(job, null, true, admin(),
+                settings(DEFAULT_PATTERNS)).properties();
+
+        assertEquals("[REDACTED]", properties.get("token"));
+        org.mockito.Mockito.verify(job, org.mockito.Mockito.never()).getProperty("token");
+    }
+
+    @Test
+    void truncationNeverLeavesALoneSurrogateInFreeTextOrPropertyValues() {
+        String boundary = "a".repeat(8_191) + "😀" + "b";
+        String redacted = JobMapper.redactText(boundary);
+        assertTrue(redacted.endsWith("…[truncated]"));
+        assertNoLoneSurrogate(redacted);
+
+        String property = "a".repeat(3_999) + "😀" + "b";
+        JobMapper.Sanitized sanitized =
+                JobMapper.sanitize(Map.of("value", property), 32_768, List.of());
+        String stored = (String) sanitized.properties().get("value");
+        assertTrue(stored.endsWith("…"));
+        assertNoLoneSurrogate(stored);
+    }
+
+    @Test
+    void arrayFormattingTruncationNeverSplitsASurrogatePair() {
+        String[] values = { "a".repeat(3_998) + "😀" + "b" };
+
+        String formatted = JobMapper.format(values);
+
+        assertTrue(formatted.endsWith("…"));
+        assertNoLoneSurrogate(formatted);
+    }
+
+    private static void assertNoLoneSurrogate(String text) {
+        for (int index = 0; index < text.length(); index++) {
+            char ch = text.charAt(index);
+            if (Character.isHighSurrogate(ch)) {
+                assertTrue(index + 1 < text.length()
+                        && Character.isLowSurrogate(text.charAt(index + 1)),
+                        "lone high surrogate in truncated text");
+                index++;
+            } else {
+                assertFalse(Character.isLowSurrogate(ch),
+                        "lone low surrogate in truncated text");
+            }
+        }
+    }
 }

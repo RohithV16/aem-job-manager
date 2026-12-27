@@ -44,7 +44,9 @@ heartbeat task; queue health samples on demand.
   Both `AuditRetentionJobExecutor` and `SuccessDigestJobExecutor` implement `JobExecutor` and run
   one pass. Repo-owned topics are routed to the dedicated `AEM Job Manager` `ORDERED` queue by
   `ui.config/src/main/content/jcr_root/apps/aem-job-manager/osgiconfig/config/org.apache.sling.event.jobs.QueueConfiguration~aem-job-manager.cfg.json`
-  (single segment under `io/github/rohithv16/aem/jobmanager/`). Topics must use slash-separated
+  (single segment under `io/github/rohithv16/aem/jobmanager/`). Because that queue is `ORDERED`,
+  a slow or stalled sweep blocks unrelated scheduled jobs behind it — bound each pass's runtime
+  against its cron interval, or give heavy new sweeps their own queue configuration. Topics must use slash-separated
   `[A-Za-z0-9_-]` segments — enforced by `ArchitectureRulesTest.job_topics_are_legal_event_topics`.
   Quartz/Sling cron expressions require 6 or 7 fields with `?` in exactly one of day-of-month or
   day-of-week.
@@ -87,8 +89,9 @@ remove them. That means uninstalling the package does not clear them:
 `io/github/rohithv16/aem/jobmanager/audit-retention` and
 `io/github/rohithv16/aem/jobmanager/success-digest` can remain as `event.job.topic` values under
 `/var/eventing/scheduled-jobs` with no `JobExecutor` left to consume them. On uninstall, after the
-package is removed, list and remove only those topics with `scripts/cleanup-scheduled-jobs.sh`
-(dry-run by default; `--delete` asks for confirmation, or `--delete --yes` for automation), or remove
+package is removed, list and remove only those topics with `scripts/cleanup-scheduled-jobs.sh` (note: this script speaks plain HTTP only, so avoid sending
+`.netrc` credentials over cleartext links to non-localhost targets; dry-run by default; `--delete`
+asks for confirmation, or `--delete --yes` for automation), or remove
 the matching nodes manually through CRX/DE after checking `event.job.topic`. Re-run the dry-run list
 to confirm both are absent. When adding a new persistent scheduled job topic, add it to both
 `target_topics` sets in `scripts/cleanup-scheduled-jobs.sh`. Never do this during a rolling restart,

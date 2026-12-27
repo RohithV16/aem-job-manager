@@ -5,6 +5,7 @@ import io.github.rohithv16.aem.jobmanager.audit.impl.AuditServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
+import io.github.rohithv16.aem.jobmanager.util.Json;
 import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
 import org.apache.sling.api.resource.Resource;
@@ -21,6 +22,7 @@ import java.lang.reflect.Field;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -185,6 +187,121 @@ class AuditRedactionAndGapTest {
         assertTrue(json.contains("\"metadataTruncated\":\"true\""), json);
         assertTrue(json.contains("\"requestId\":\"server-uuid\""),
                 "structured facts are kept first");
+    }
+
+    @Test
+    void metadataTruncationNeverSplitsASurrogatePair() throws Exception {
+        Map<String, String> metadata = new LinkedHashMap<>();
+        // 1000 chars total: a surrogate pair straddles the halving boundary at index 500.
+        metadata.put("environment", "a".repeat(499) + "😀" + "b".repeat(499));
+        metadata.put("requestId", "x".repeat(1000));
+        assertTrue(service.append(new AuditEvent("STOP", "admin", "admin", null, null, "OK", "done",
+                null, null, 0L, metadata, System.currentTimeMillis())));
+
+        Resource stored = firstRecord(LocalDate.now());
+        String json = stored.getValueMap().get("metadata", String.class);
+        assertNotNull(json);
+        assertTrue(json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 4000);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> parsed = Json.MAPPER.readValue(json, Map.class);
+        for (Object value : parsed.values()) {
+            if (value instanceof String text) {
+                for (int index = 0; index < text.length(); index++) {
+                    char ch = text.charAt(index);
+                    if (Character.isHighSurrogate(ch)) {
+                        assertTrue(index + 1 < text.length()
+                                && Character.isLowSurrogate(text.charAt(index + 1)),
+                                "truncated metadata must not carry a lone high surrogate");
+                        index++;
+                    } else {
+                        assertFalse(Character.isLowSurrogate(ch),
+                                "truncated metadata must not carry a lone low surrogate");
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void requestIdTruncationNeverSplitsASurrogatePair() throws Exception {
+        Map<String, String> metadata = new LinkedHashMap<>();
+        metadata.put("requestId", "a".repeat(999) + "😀" + "b");
+        assertTrue(service.append(new AuditEvent("STOP", "admin", "admin", null, null, "OK", "done",
+                null, null, 0L, metadata, System.currentTimeMillis())));
+
+        Resource stored = firstRecord(LocalDate.now());
+        String storedRequestId = stored.getValueMap().get("requestId", String.class);
+        assertNotNull(storedRequestId);
+        assertEquals(999, storedRequestId.length());
+        assertFalse(Character.isHighSurrogate(storedRequestId.charAt(storedRequestId.length() - 1)));
+    }
+
+    @Test
+    void recordFieldsTruncateAtSurrogateBoundaries() throws Exception {
+        String valid = "a".repeat(999) + "😀" + "tail";
+        String malformed = "a".repeat(999) + "\uD83D" + "tail";
+        AuditEvent event = new AuditEvent("STOP", malformed, "admin", null, null, "OK", valid,
+                null, null, 0L, Map.of(), System.currentTimeMillis());
+        assertTrue(service.append(event));
+
+        Resource stored = firstRecord(LocalDate.now());
+        for (String key : List.of("message", "user")) {
+            String value = stored.getValueMap().get(key, String.class);
+            assertNotNull(value, key);
+            assertTrue(value.length() <= 1000, key);
+            for (int index = 0; index < value.length(); index++) {
+                char ch = value.charAt(index);
+                if (Character.isHighSurrogate(ch)) {
+                    assertTrue(index + 1 < value.length()
+                            && Character.isLowSurrogate(value.charAt(index + 1)), key);
+                    index++;
+                } else {
+                    assertFalse(Character.isLowSurrogate(ch), key);
+                }
+            }
+        }
+    }
+
+    @Test
+    void malformedSurrogateTruncationNeverLeavesALoneSurrogate() throws Exception {
+        Map<String, String> metadata = new LinkedHashMap<>();
+        metadata.put("requestId", "a".repeat(999) + "\uD83D" + "b");
+        assertTrue(service.append(new AuditEvent("STOP", "admin", "admin", null, null, "OK", "done",
+                null, null, 0L, metadata, System.currentTimeMillis())));
+
+        Resource stored = firstRecord(LocalDate.now());
+        String storedRequestId = stored.getValueMap().get("requestId", String.class);
+        assertNotNull(storedRequestId);
+        assertEquals(999, storedRequestId.length());
+        assertFalse(Character.isHighSurrogate(storedRequestId.charAt(storedRequestId.length() - 1)));
+    }
+
+    @Test
+    void metadataHalvingDropsMalformedSurrogatesAtTheBoundary() throws Exception {
+        Map<String, String> metadata = new LinkedHashMap<>();
+        metadata.put("environment", "\u0001".repeat(499) + "\uD83D" + "\u0001".repeat(500));
+        assertTrue(service.append(new AuditEvent("STOP", "admin", "admin", null, null, "OK", "done",
+                null, null, 0L, metadata, System.currentTimeMillis())));
+
+        Resource stored = firstRecord(LocalDate.now());
+        String json = stored.getValueMap().get("metadata", String.class);
+        assertNotNull(json);
+        assertTrue(json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 4000);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> parsed = Json.MAPPER.readValue(json, Map.class);
+        Object environment = parsed.get("environment");
+        assertNotNull(environment);
+        String text = String.valueOf(environment);
+        for (int index = 0; index < text.length(); index++) {
+            char ch = text.charAt(index);
+            if (Character.isHighSurrogate(ch)) {
+                assertTrue(index + 1 < text.length()
+                        && Character.isLowSurrogate(text.charAt(index + 1)));
+                index++;
+            } else {
+                assertFalse(Character.isLowSurrogate(ch));
+            }
+        }
     }
 
     @Test

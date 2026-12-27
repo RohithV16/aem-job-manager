@@ -110,7 +110,8 @@ emitted; structured audit metadata keys are not name-redacted.
 ## Retention
 
 `AuditRetentionJobExecutor` is the **only** caller of `AuditService.purge(int)`. It runs nightly through a
-Sling JobManager scheduled job (`AuditRetentionScheduler`, cron `auditRetentionCron`, default `0 30 3 * * ?`) and:
+Sling JobManager scheduled job (`AuditRetentionScheduler`, cron `auditRetentionCron`, default
+`0 30 3 * * ?` in the instance timezone; day buckets under `/var/aem-job-manager/audit` are UTC) and:
 
 - Writes a fail-closed `PURGE` `INTENT` row before touching any bucket; if that row cannot be
   written it skips the audit purge (request cleanup still runs).

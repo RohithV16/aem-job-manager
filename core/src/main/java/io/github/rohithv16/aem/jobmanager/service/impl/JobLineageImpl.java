@@ -29,7 +29,7 @@ public class JobLineageImpl implements JobLineage {
     private static final Logger LOG = LoggerFactory.getLogger(JobLineageImpl.class);
     /** Bounded scan per query type; hitting the cap without a match fails a write guard closed. */
     private static final int SCAN = 200;
-    /** Avoid repeating the six-type fallback on every detail poll for the same unchanged job. */
+    /** Avoids repeating the two-type fallback on every detail poll for the same unchanged job. */
     private static final long CACHE_MS = 2_000L;
     private static final int CACHE_MAX = 128;
 
@@ -94,8 +94,23 @@ public class JobLineageImpl implements JobLineage {
             LOG.debug("getJob template lookup failed for {}", job.getId(), exception);
         }
         }
-        boolean capped = false;
-        for (JobManager.QueryType type : List.of(JobManager.QueryType.ALL,
+        boolean primaryCapped = false;
+        for (JobManager.QueryType type : List.of(
+                JobManager.QueryType.ALL, JobManager.QueryType.HISTORY)) {
+            ScanMatch match = scan(type, job, claimKey);
+            if (match.job() != null) {
+                return match.job();
+            }
+            primaryCapped |= match.capped();
+        }
+        if (!primaryCapped) {
+            return null;
+        }
+        // A mixed-state topic can fill the shared ALL/HISTORY window with newer jobs of one
+        // state; check each state's own window before concluding the clone is absent.
+        boolean fallbackCapped = false;
+        for (JobManager.QueryType type : List.of(
+                JobManager.QueryType.ACTIVE, JobManager.QueryType.QUEUED,
                 JobManager.QueryType.SUCCEEDED, JobManager.QueryType.ERROR,
                 JobManager.QueryType.STOPPED, JobManager.QueryType.GIVEN_UP,
                 JobManager.QueryType.DROPPED)) {
@@ -103,9 +118,9 @@ public class JobLineageImpl implements JobLineage {
             if (match.job() != null) {
                 return match.job();
             }
-            capped |= match.capped();
+            fallbackCapped |= match.capped();
         }
-        if (strict && capped) {
+        if (strict && fallbackCapped) {
             // The scan window contained only unrelated jobs: an older clone may exist beyond it,
             // so a write guard must refuse rather than create a second clone.
             throw new LookupIncompleteException(job.getId());
@@ -144,7 +159,7 @@ public class JobLineageImpl implements JobLineage {
             return new ScanMatch(null, capped);
         } catch (RuntimeException exception) {
             LOG.debug("Clone scan failed for {} in {}", job.getId(), type, exception);
-            return new ScanMatch(null, false);
+            return new ScanMatch(null, true);
         }
     }
 }

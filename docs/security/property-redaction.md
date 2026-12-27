@@ -76,11 +76,13 @@ dropped from the detail property map entirely.
 ## Nested values
 
 `JobMapper.scrubValue` walks maps, collections and arrays recursively. Every nested map key is
-checked against both the built-in floor and the configured `redactPropertyPatterns` globs
-(`redactName(key, patterns)`), and every string value is passed through `JobMapper.redactText`,
-which scrubs `key=value` fragments and `Bearer <token>` pairs in place. Free text longer than 8,192
-UTF-16 characters is truncated to that bound with `…[truncated]` before redaction, so a
-multi-megabyte message cannot make regex scanning unbounded.
+rendered and scrubbed through `JobMapper.redactText`, then checked against both the built-in floor
+and the configured `redactPropertyPatterns` globs (`redactName(key, patterns)`). Every string value
+is passed through `JobMapper.redactText`, which scrubs `key=value` fragments and `Bearer <token>`
+pairs in place. Non-String `CharSequence` or custom-object leaf values are likewise rendered and
+passed through `redactText`, while numbers, booleans, dates and calendars keep their typed values.
+Free text longer than 8,192 UTF-16 characters is truncated to that bound with `…[truncated]` before
+redaction, so a multi-megabyte message cannot make regex scanning unbounded.
 
 ## What is not redacted
 
@@ -98,12 +100,14 @@ multi-megabyte message cannot make regex scanning unbounded.
 - `data` or `payload` is not matched by default; add `*payload*`/`*data*` if your application hides
   secrets there, accepting that a generic name also hides debug content and matches names such as
   `metadata` or `database`.
-- The quarantine snapshot caps properties at 200 entries and a 32,768-character budget (UTF-16
-  characters, not UTF-8 bytes), counting each property name plus its full scrubbed string value or
-  JSON-serialized scrubbed nested value. Top-level strings and direct string elements inside arrays
+- The quarantine snapshot caps properties at 200 entries and a 32,768-byte budget, measured as
+  the serialized JSON entry size (escaped property name and colon, quotes/escaping around the
+  scrubbed value, and a brace/comma reserve). Top-level strings and direct string elements inside
+  arrays
   are capped at 4,000 characters (`…` appended); direct array elements are capped before sizing,
   while collection (`List`) and `Map` values are not length-capped individually. Exceeding the
-  entry count, budget, or 4,000-character cap sets `propertiesOmitted`.
+  entry count, budget, or 4,000-character cap sets `propertiesOmitted`. Nested arrays, collections
+  and maps are also bounded to `MAX_CONTAINER_ITEMS = 1024` elements before boxing/serialization.
 - Separately, an administrator can clear a stored quarantine record in place via
   `POST …/api/quarantine` with `{"action":"redact"}` (which sets `propertiesOmitted: true`).
 - Configured globs match whole keys only and support `*` as the sole wildcard; nested map keys and

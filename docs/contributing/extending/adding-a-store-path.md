@@ -9,7 +9,9 @@ order: 5
 Update these areas in order: define the path constant in `AemRepositoryPaths`, add the repoinit
 entry (and optional subservice mapping), add diagnostics probes, add a readiness row if required,
 wire retention cleanup if records expire, and update tests and docs. The repoinit entry, diagnostics
-probe and tests are required for every new store; the [subservice mapping](#the-subservice-mapping)
+probe, a documented retention/eviction contract (child-node bucketing, max record/byte cap, oldest-first
+eviction, or explicit permanent-config rationale — per `roadmap.md` Rules 5 and 9), and tests are
+required for every new store; the [subservice mapping](#the-subservice-mapping)
 is only required when you introduce a new subservice name; the readiness row is required when the
 store is required for the console to work.
 

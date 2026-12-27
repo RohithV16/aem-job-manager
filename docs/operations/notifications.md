@@ -148,8 +148,9 @@ and reschedules it. Each run:
    cursor and up to the query start, and builds one batch. If more than 5,000 jobs match after
    filtering, the newest 5,000 are reported, a warning logs that the oldest successes were omitted,
    and the cursor advances; use a more frequent cron to avoid hitting the ceiling. The 5,001-row
-   probe is filled before filtering, so a very busy window can exhaust it and advance the cursor
-   without reporting every older in-scope success.
+   probe is filled before filtering (with no WARN logged when out-of-scope platform jobs saturate
+   it), so a very busy window can silently exhaust it and advance the cursor without reporting older
+   in-scope successes.
 3. Offers one `SUCCESS_DIGEST` notification to the relay. Empty runs also advance the cursor to
    the query start. The cursor advances when the relay accepts the batch (`QUEUED`), so a cap, queue
    or configuration refusal is retried on the next run. Failed HTTP or SMTP deliveries are audited
@@ -168,7 +169,7 @@ schedules for the digest topic are replaced when the configuration changes.
 | Symptom | Cause | Where to look |
 | --- | --- | --- |
 | Slack is not configured even though a URL is set | Not HTTPS, non-public host, unresolved `$[secret:…]`, or empty/invalid URL | Author log (a warning on each notification attempt for a rejected URL; placeholders are silent) |
-| Email fails with no messages sent | Day CQ Mail Service missing or misconfigured, or the send failed | The mail service's own configuration; the relay audits "The Day CQ Mail Service is not available" or the send failure |
+| Email fails with no messages sent | Day CQ Mail Service missing or misconfigured, SMTP TLS handshake exceeded `relayTimeoutMs` (3000 ms), or the 2-thread / 8-slot `emailExecutor` pool saturated (`RejectedExecutionException` / `RELAY_FAILED`) | The mail service's own configuration; the relay audits "The Day CQ Mail Service is not available" or the send/timeout failure |
 | Operation and success notifications stop after 30 per rolling hour | The rolling cap is reached; operations and successes share one budget, failures have their own (`failureRemaining`) | `remaining` in the status row |
 | No success digest arrives | `relayEnabled` or `relayNotifySuccesses` is false, the cron is missing or invalid (readiness `FAIL` when the digest is enabled), no new jobs succeeded, or the cursor did not advance because the batch was not queued | Status row and author log |
 | Nothing arrives at all and status reports `enabled: false` | `relayEnabled` was turned off | OSGi configuration |
@@ -177,7 +178,8 @@ schedules for the digest topic are replaced when the configuration changes.
 
 `ChatOpsRelay` (`core/…/relay/ChatOpsRelayImpl.java`) is the only outbound path. It is outbound
 only: nothing reads a chat message, and there is no command vocabulary. The payload is built on the
-request thread or scheduler tick, then delivered asynchronously by a single daemon worker.
+request thread or scheduler tick, then delivered asynchronously by a single daemon worker for HTTP
+webhooks (SMTP runs on a separate `emailExecutor` pool of 2 threads with a queue capacity of 8).
 
 ![Notification pipeline: failures, write operations and the scheduled success digest pass through ChatOpsRelay's capped, bounded queue to Slack, Teams and email](../diagrams/02-notifications.png)
 
@@ -201,7 +203,7 @@ Fixed defaults in `JobManagerSettings`, deliberately not customer configuration:
 | `relayMaxPerInterval` | 30 | Hard cap per rolling interval per budget (failures; operations and successes share one); excess is refused **and audited** |
 | `relayIntervalSeconds` | 3600 | The rolling window for that cap |
 | `relayQueueSize` | 100 | Bounded queue; a full queue drops the summary (audited) |
-| `relayTimeoutMs` | 3000 | Connect and read timeout per HTTP call |
+| `relayTimeoutMs` | 3000 | Connect and read timeout per HTTP call, and the `CompletableFuture.get(...)` wait bound for SMTP sends |
 
 <details>
 <summary>Internal details, status JSON, and validation rules</summary>
@@ -226,7 +228,9 @@ transport in the audit metadata.
 ### Alert delivery status
 
 `/meta.relay` exposes the configured channels, event switches, counters and last delivery facts;
-it uses boolean channel flags `slack`, `teams` and `email` and never includes recipient addresses:
+it uses boolean channel flags `slack`, `teams` and `email`, plus `emailDefault` as a boolean flag
+marking email as the default channel an operator should configure first, and never includes
+recipient addresses:
 
 ```json
 { "enabled": true, "slack": false, "teams": true,
@@ -247,8 +251,11 @@ deliveries, so the `sent*` values can add up to more than `posted`.
 ### Validation rules
 
 - Only **HTTPS** URLs to public hosts are delivered; loopback, private, link-local and otherwise
-  non-public hosts are rejected. The transport tests use a test-only hook that permits loopback HTTP
-  (`http://127.0.0.1`, `http://localhost`); production configuration has no such switch.
+  non-public hosts are rejected. Webhook calls open direct raw `Socket`/`SSLSocket` connections to
+  the pinned public IP (preventing DNS-rebinding TOCTOU) and **bypass JVM HTTP proxy settings**
+  (`http.proxyHost`/`https.proxyHost`), so direct outbound egress is required. The transport tests
+  use a test-only hook that permits loopback HTTP (`http://127.0.0.1`, `http://localhost`);
+  production configuration has no such switch.
 - A value that still looks like an unresolved placeholder (`$[…`) counts as **not configured**.
 - An invalid URL logs a warning on each notification attempt and disables that transport; `status()`
   probes log only at DEBUG. Embedded credentials (`user:pass@host`) are rejected and HTTP redirects

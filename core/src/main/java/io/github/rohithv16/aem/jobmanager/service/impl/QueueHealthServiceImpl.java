@@ -46,9 +46,12 @@ public class QueueHealthServiceImpl implements QueueHealthService {
 
     /** Queue state history, keyed by queue name. */
     private final Map<String, QueueState> states = new LinkedHashMap<>();
-    private final AtomicReference<Board> cached = new AtomicReference<>();
-    private volatile long cachedAt;
+    private final AtomicReference<CachedSample> cached = new AtomicReference<>();
     private volatile long lastSampleDurationMs;
+
+    /** Board and the timestamp it was sampled at, published as one immutable snapshot. */
+    private record CachedSample(Board board, long at) {
+    }
 
     /** One queue's fixed-size history: 60 one-minute buckets of samples and breaches. */
     private static final class QueueState {
@@ -61,9 +64,17 @@ public class QueueHealthServiceImpl implements QueueHealthService {
         long lastCompletionAt;
     }
 
+    private final Object refreshLock = new Object();
+
     // --- sampling -------------------------------------------------------------------------------
 
-    public synchronized void sample() {
+    public void sample() {
+        synchronized (refreshLock) {
+            sampleLocked();
+        }
+    }
+
+    private void sampleLocked() {
         long startedAt = now();
         long sloMs = sloMs();
         Iterable<Queue> queues;
@@ -71,14 +82,13 @@ public class QueueHealthServiceImpl implements QueueHealthService {
             queues = jobManager.getQueues();
         } catch (RuntimeException exception) {
             LOG.debug("Unable to enumerate queues", exception);
-            cached.set(unknown("The JobManager could not enumerate queues: "
-                    + exception.getClass().getSimpleName(), sloMs));
-            cachedAt = startedAt;
+            cached.set(new CachedSample(unknown("The JobManager could not enumerate queues: "
+                    + exception.getClass().getSimpleName(), sloMs), startedAt));
             return;
         }
         if (queues == null) {
-            cached.set(unknown("The JobManager reported no queue collection.", sloMs));
-            cachedAt = startedAt;
+            cached.set(new CachedSample(
+                    unknown("The JobManager reported no queue collection.", sloMs), startedAt));
             return;
         }
         List<QueueRow> rows = new ArrayList<>();
@@ -96,9 +106,9 @@ public class QueueHealthServiceImpl implements QueueHealthService {
         }
         long duration = Math.max(0L, now() - startedAt);
         lastSampleDurationMs = duration;
-        cached.set(new Board(Instant.now().toString(), sloState, sloMs, SAMPLE_PER_TOPIC,
-                truncated, List.copyOf(rows), List.of(), false, 0L, staleAfterMs(), duration));
-        cachedAt = startedAt;
+        cached.set(new CachedSample(new Board(Instant.now().toString(), sloState, sloMs,
+                SAMPLE_PER_TOPIC, truncated, List.copyOf(rows), List.of(), false, 0L,
+                staleAfterMs(), duration), startedAt));
     }
 
     private boolean collectRows(Iterable<Queue> queues, long startedAt, long sloMs,
@@ -138,22 +148,29 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     }
 
     @Override
-    public synchronized Board board() {
-        Board current = cached.get();
+    public Board board() {
+        CachedSample snapshot = cached.get();
         long staleAfter = staleAfterMs();
         long now = now();
-        if (current == null || now - cachedAt > staleAfter) {
-            sample();
-            current = cached.get();
-            now = now();
+        if (snapshot == null || now - snapshot.at() > staleAfter) {
+            synchronized (refreshLock) {
+                snapshot = cached.get();
+                now = now();
+                if (snapshot == null || now - snapshot.at() > staleAfter) {
+                    sampleLocked();
+                    snapshot = cached.get();
+                    now = now();
+                }
+            }
         }
+        Board current = snapshot == null ? null : snapshot.board();
         if (current == null) {
             return unknown("The queue board has not been sampled yet.", sloMs());
         }
         if (current.stale()) {
             return current;
         }
-        long age = Math.max(0L, now - cachedAt);
+        long age = Math.max(0L, now - snapshot.at());
         boolean stale = age > staleAfter;
         return new Board(current.generatedAt(), current.sloState(), current.sloMs(),
                 current.sampleLimitPerTopic(), current.truncated(), current.queues(),

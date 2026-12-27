@@ -188,14 +188,17 @@ class QuarantineTypeCodecTest {
         JobMapper.Sanitized sanitized = JobMapper.sanitize(raw, 64 * 1024);
         assertNotNull(sanitized.properties().get("mixed"));
 
-        Method appendArray = JobMapper.class.getDeclaredMethod("appendArray", StringBuilder.class, Object.class, int.class);
+        Method appendArray = JobMapper.class.getDeclaredMethod("appendArray",
+                StringBuilder.class, Object.class, int.class, boolean[].class);
         appendArray.setAccessible(true);
         StringBuilder deepOut = new StringBuilder();
-        appendArray.invoke(null, deepOut, deep, 0);
+        appendArray.invoke(null, deepOut, deep, 0, new boolean[1]);
         assertTrue(deepOut.toString().contains("[...]"));
         StringBuilder hugeOut = new StringBuilder();
-        appendArray.invoke(null, hugeOut, longItems, 0);
+        boolean[] truncated = new boolean[1];
+        appendArray.invoke(null, hugeOut, longItems, 0, truncated);
         assertTrue(hugeOut.toString().endsWith("…"));
+        assertTrue(truncated[0]);
     }
 
     @Test

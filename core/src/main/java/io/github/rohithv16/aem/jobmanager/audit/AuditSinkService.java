@@ -189,10 +189,13 @@ public class AuditSinkService {
     /** True when a registered non-JCR sink is currently enabled. */
     public boolean anyEnabledSideSink() {
         for (AuditSink sink : sinks()) {
-            if (sink == null || JCR_SINK_ID.equals(sink.id())) {
+            if (sink == null) {
                 continue;
             }
             try {
+                if (JCR_SINK_ID.equals(sink.id())) {
+                    continue;
+                }
                 if (sink.enabled()) {
                     return true;
                 }

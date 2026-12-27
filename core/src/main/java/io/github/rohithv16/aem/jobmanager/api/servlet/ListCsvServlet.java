@@ -64,12 +64,14 @@ public class ListCsvServlet extends ApiServlet {
             boolean truncated = page.pagination().truncated()
                     || page.pagination().available() > page.jobs().size();
             response.setHeader("X-Jobs-Truncated", Boolean.toString(truncated));
-            StringBuilder csv = new StringBuilder();
-            csv.append("id,topic,topicLabel,state,slingState,created,finished,durationMs,queue,retryCount,"
+            java.io.PrintWriter writer = response.getWriter();
+            writer.write("id,topic,topicLabel,state,slingState,created,finished,durationMs,queue,retryCount,"
                     + "site,owner,slaBreached,environment\n");
             String environment = environmentLabel();
+            StringBuilder row = new StringBuilder(256);
             for (JobDtos.Job job : page.jobs()) {
-                csv.append(escape(job.id())).append(',')
+                row.setLength(0);
+                row.append(escape(job.id())).append(',')
                         .append(escape(job.topic())).append(',')
                         .append(escape(job.topicLabel())).append(',')
                         .append(escape(job.state())).append(',')
@@ -83,8 +85,8 @@ public class ListCsvServlet extends ApiServlet {
                         .append(escape(job.owner())).append(',')
                         .append(job.slaBreached()).append(',')
                         .append(escape(environment)).append('\n');
+                writer.write(row.toString());
             }
-            response.getWriter().write(csv.toString());
             if (settings(context).auditExports()) {
                 audit(new ApiSupport.AuditParameters(request, context, capabilities,
                         "EXPORT", null, null, "OK", "Exported job list CSV.", started,

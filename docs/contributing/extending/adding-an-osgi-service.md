@@ -46,7 +46,9 @@ public class QuarantineServiceImpl implements QuarantineService {
 ```
 
 - Interface in the parent package; `*Impl` in its `impl` subpackage with
-  `@Component(service = X.class, immediate = true)`. Service components set `immediate = true`.
+  `@Component(service = X.class, immediate = true)`. Service components set `immediate = true` to
+  match existing repo convention (required for schedulers/listeners; for new stateless on-demand
+  services, lazy DS activation is safer to avoid unnecessary startup cost or ordering cycles).
   The bundle registers no Sling `HealthCheck` services.
 - Return `JobDtos.*` records, service-owned records (such as `ReadinessService.Report`,
   `DeploymentProfileService.Topology` or `JobTriggerService.Template`) or plain values (`boolean`,

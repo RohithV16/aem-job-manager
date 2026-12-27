@@ -323,21 +323,29 @@ public class AuditServiceImpl implements AuditService {
                     kept.remove(entry.getKey());
                 }
             }
+            String last = null;
+            for (String key : kept.keySet()) {
+                last = key;
+            }
             while (kept.size() > 1
                     && utf8Bytes(Json.MAPPER.writeValueAsString(kept)) > MAX_METADATA_JSON_BYTES) {
-                String last = kept.keySet().stream().reduce((first, second) -> second).orElse(null);
                 if (last == null || "metadataTruncated".equals(last)) {
                     break;
                 }
                 kept.remove(last);
+                last = null;
+                for (String key : kept.keySet()) {
+                    last = key;
+                }
             }
-                // A single multibyte structured value can still be near the cap on its own.
+            // A single multibyte structured value can still be near the cap on its own.
             while (utf8Bytes(Json.MAPPER.writeValueAsString(kept)) > MAX_METADATA_JSON_BYTES) {
                 boolean shortened = false;
                 for (Map.Entry<String, String> entry : kept.entrySet()) {
-                    if (entry.getValue() != null && !entry.getValue().isEmpty()) {
-                        String shorter = entry.getValue().substring(0, entry.getValue().length() / 2);
-                        kept.put(entry.getKey(), shorter);
+                    String value = entry.getValue();
+                    if (value != null && !value.isEmpty()) {
+                        int end = safeCutEnd(value, value.length() / 2);
+                        kept.put(entry.getKey(), value.substring(0, end));
                         shortened = true;
                     }
                 }
@@ -635,7 +643,11 @@ public class AuditServiceImpl implements AuditService {
         try {
             for (int index = 0; index < days && found.size() < userIds.size(); index++) {
                 try {
-                    Resource bucket = activityBucket(resolver, day);
+                    if (resolver.getResource(BASE_PATH) == null) {
+                        throw new AuditUnavailableException(
+                                "The audit tree is unavailable, so last activity could not be read.");
+                    }
+                    Resource bucket = resolver.getResource(dayPath(day));
                     if (bucket != null) {
                         collectActivity(bucket, userIds, found);
                     }
@@ -655,14 +667,6 @@ public class AuditServiceImpl implements AuditService {
         return found;
     }
 
-    private Resource activityBucket(ResourceResolver resolver, LocalDate day) {
-        if (resolver.getResource(BASE_PATH) == null) {
-            throw new AuditUnavailableException(
-                    "The audit tree is unavailable, so last activity could not be read.");
-        }
-        return resolver.getResource(dayPath(day));
-    }
-
     private static void collectActivity(Resource bucket, Set<String> userIds,
             Map<String, Long> found) {
         for (Resource child : bucket.getChildren()) {
@@ -678,20 +682,33 @@ public class AuditServiceImpl implements AuditService {
         String authenticatedAs = values.get(KEY_AUTHENTICATED_AS, "");
         String effectiveUser = values.get(KEY_EFFECTIVE_USER, "");
         long millis = created == null ? 0L : created.getTime();
-        for (String user : userIds) {
-            if (matchesUser(user, rowUser, authenticatedAs, effectiveUser)) {
-                found.merge(user, millis, Math::max);
+        if (rowUser != null && !rowUser.isEmpty()) {
+            if (userIds.contains(rowUser)) {
+                found.merge(rowUser, millis, Math::max);
             }
+            int asIndex = rowUser.indexOf(" as ");
+            while (asIndex > 0) {
+                String impersonator = rowUser.substring(0, asIndex);
+                if (userIds.contains(impersonator)) {
+                    found.merge(impersonator, millis, Math::max);
+                }
+                asIndex = rowUser.indexOf(" as ", asIndex + 1);
+            }
+        }
+        if (authenticatedAs != null && !authenticatedAs.isEmpty()
+                && userIds.contains(authenticatedAs)) {
+            found.merge(authenticatedAs, millis, Math::max);
+        }
+        if (effectiveUser != null && !effectiveUser.isEmpty()
+                && userIds.contains(effectiveUser)) {
+            found.merge(effectiveUser, millis, Math::max);
         }
     }
 
-    private static boolean matchesUser(String userId, String rowUser, String authenticatedAs,
-                                       String effectiveUser) {
-        return userId != null && (userId.equals(rowUser) || userId.equals(authenticatedAs)
-                || userId.equals(effectiveUser)
-                || (rowUser != null && rowUser.startsWith(userId + " as ")));
-    }
-
+    /**
+     * Counts all audit records across the entire tree. Note: this performs an unbounded Oak
+     * traversal with no day or row cap; avoid calling on request threads on large repositories.
+     */
     @Override
     public long count() {
         ResourceResolver resolver = auditResolver();
@@ -890,16 +907,36 @@ public class AuditServiceImpl implements AuditService {
         if (value == null || value.isBlank()) {
             return fallback;
         }
-        return value.length() > 1000 ? value.substring(0, 1000) : value;
+        return limit(value);
     }
 
     private static String limit(String value) {
-        return value.length() > 1000 ? value.substring(0, 1000) : value;
+        if (value == null || value.length() <= 1000) {
+            return value;
+        }
+        return value.substring(0, safeCutEnd(value, 1000));
+    }
+
+    /** Never leave a dangling high or low surrogate at the truncation boundary. */
+    private static int safeCutEnd(String value, int end) {
+        int cut = Math.min(end, value.length());
+        while (cut > 0) {
+            char last = value.charAt(cut - 1);
+            if (Character.isHighSurrogate(last)) {
+                cut--;
+            } else if (Character.isLowSurrogate(last)
+                    && (cut < 2 || !Character.isHighSurrogate(value.charAt(cut - 2)))) {
+                cut--;
+            } else {
+                break;
+            }
+        }
+        return cut;
     }
 
     private static void put(Map<String, Object> target, String key, String value) {
         if (value != null && !value.isBlank()) {
-            target.put(key, value.length() > 1000 ? value.substring(0, 1000) : value);
+            target.put(key, limit(value));
         }
     }
 }

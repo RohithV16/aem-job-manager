@@ -395,7 +395,7 @@ public class DiagnosticsModel {
         // Oak evaluates add_node/remove against the parent, so an add_node probe on a concrete
         // path tests appending under that path's parent.
         String auditYear = ReadinessService.AUDIT_PATH + "/"
-                + java.time.LocalDate.now(java.time.ZoneId.systemDefault()).getYear();
+                + io.github.rohithv16.aem.jobmanager.audit.AuditDates.today().getYear();
         probe(rows, "read", opened.get("read"), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { "/var/aem-job-manager/quarantine/probe", ADD_NODE, "deny" },

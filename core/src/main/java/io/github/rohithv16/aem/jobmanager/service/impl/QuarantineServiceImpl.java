@@ -470,7 +470,7 @@ public class QuarantineServiceImpl implements QuarantineService {
                 continue;
             }
             if (isOperable(topic)) {
-                scan.candidates.add(new Candidate(child, capturedMillisOrNull(child), null));
+                scan.candidates.add(new Candidate(child, capturedMillisOrNull(stored), null));
             } else {
                 // A captured platform failure is not this console's work; count it so the
                 // Parked badge cannot quietly disagree with the list it opens.
@@ -484,8 +484,8 @@ public class QuarantineServiceImpl implements QuarantineService {
         return scan;
     }
 
-    private static Long capturedMillisOrNull(Resource node) {
-        java.util.Date captured = node.getValueMap().get(KEY_CAPTURED, java.util.Date.class);
+    private static Long capturedMillisOrNull(ValueMap stored) {
+        java.util.Date captured = stored.get(KEY_CAPTURED, java.util.Date.class);
         return captured == null ? null : captured.getTime();
     }
 
@@ -634,7 +634,7 @@ public class QuarantineServiceImpl implements QuarantineService {
         }
         if (created == null) {
             if (key != null) {
-                releaseIdempotent(key);
+                releaseIdempotent(key, owner);
             }
             return new JobDtos.RedriveResponse(id, null, entry.topic(), "ERROR",
                     "The job manager did not create a new job.");
@@ -723,6 +723,8 @@ public class QuarantineServiceImpl implements QuarantineService {
             return new JobDtos.RedriveResponse(id, jobId,
                     values.get(KEY_TOPIC, topic), values.get("outcome", "REDRIVEN"),
                     values.get("message", "A new job was created from the quarantined payload."));
+        } catch (ApiException exception) {
+            throw exception;
         } catch (RuntimeException exception) {
             LOG.warn("Unable to read redrive request {}", requestId, exception);
             return null;
@@ -746,31 +748,71 @@ public class QuarantineServiceImpl implements QuarantineService {
         } catch (RuntimeException exception) {
             LOG.debug("Redrive recovery template lookup failed for {}", requestId, exception);
         }
-        for (JobManager.QueryType type : List.of(JobManager.QueryType.ALL,
-                JobManager.QueryType.ACTIVE, JobManager.QueryType.QUEUED,
-                JobManager.QueryType.HISTORY, JobManager.QueryType.SUCCEEDED,
-                JobManager.QueryType.ERROR, JobManager.QueryType.STOPPED,
-                JobManager.QueryType.GIVEN_UP, JobManager.QueryType.DROPPED)) {
+        boolean primaryConclusive = true;
+        for (JobManager.QueryType type : List.of(
+                JobManager.QueryType.ALL, JobManager.QueryType.HISTORY)) {
             try {
                 java.util.Collection<Job> candidates = jobManager.findJobs(type, topic,
                         SWEEP_LIMIT, (Map<String, Object>[]) null);
                 if (candidates == null) {
                     continue;
                 }
+                if (candidates.size() >= SWEEP_LIMIT) {
+                    primaryConclusive = false;
+                }
                 for (Job candidate : candidates) {
-                    if (candidate != null && candidate.getId() != null
-                            && requestId.equals(String.valueOf(
-                            candidate.getProperty(KEY_REDRIVE_REQUEST_ID)))
-                            && id.equals(String.valueOf(
-                            candidate.getProperty(KEY_REDRIVE_QUARANTINE_ID)))) {
+                    if (matchesRedrivenJob(candidate, requestId, id)) {
                         return candidate;
                     }
                 }
             } catch (RuntimeException exception) {
+                primaryConclusive = false;
                 LOG.debug("Redrive recovery scan failed for {} in {}", requestId, type, exception);
             }
         }
+        if (primaryConclusive) {
+            return null;
+        }
+        // ALL/HISTORY share one bounded window; when a busy mixed-state topic fills it,
+        // check each state's own window before concluding no earlier job exists.
+        boolean fallbackConclusive = true;
+        for (JobManager.QueryType type : List.of(
+                JobManager.QueryType.ACTIVE, JobManager.QueryType.QUEUED,
+                JobManager.QueryType.SUCCEEDED, JobManager.QueryType.ERROR,
+                JobManager.QueryType.STOPPED, JobManager.QueryType.GIVEN_UP,
+                JobManager.QueryType.DROPPED)) {
+            try {
+                java.util.Collection<Job> candidates = jobManager.findJobs(type, topic,
+                        SWEEP_LIMIT, (Map<String, Object>[]) null);
+                if (candidates == null) {
+                    continue;
+                }
+                if (candidates.size() >= SWEEP_LIMIT) {
+                    fallbackConclusive = false;
+                }
+                for (Job candidate : candidates) {
+                    if (matchesRedrivenJob(candidate, requestId, id)) {
+                        return candidate;
+                    }
+                }
+            } catch (RuntimeException exception) {
+                fallbackConclusive = false;
+                LOG.debug("Redrive recovery scan failed for {} in {}", requestId, type, exception);
+            }
+        }
+        if (!fallbackConclusive) {
+            throw new ApiException(503, "REQUEST_RECOVERY_INCOMPLETE",
+                    "An earlier redrive attempt may have created this job, but the bounded recovery "
+                            + "scan could not rule it out; no duplicate job was created. Retry the "
+                            + "same requestId later.");
+        }
         return null;
+    }
+
+    private static boolean matchesRedrivenJob(Job candidate, String requestId, String id) {
+        return candidate != null && candidate.getId() != null
+                && requestId.equals(String.valueOf(candidate.getProperty(KEY_REDRIVE_REQUEST_ID)))
+                && id.equals(String.valueOf(candidate.getProperty(KEY_REDRIVE_QUARANTINE_ID)));
     }
 
     /**
@@ -855,6 +897,9 @@ public class QuarantineServiceImpl implements QuarantineService {
             if (node == null) {
                 return false;
             }
+            // Pre-commit ownership check: rejects a claim already reclaimed by another worker.
+            // JCR has no per-property CAS, so a worker paused across the stale-lease reclaim
+            // window can still race the winner between this read and the commit below.
             if (owner != null && !ClaimService.isOwnedBy(node.getValueMap(), owner)) {
                 LOG.warn("Redrive request {} is no longer owned by this caller", requestId);
                 return false;
@@ -880,7 +925,7 @@ public class QuarantineServiceImpl implements QuarantineService {
         }
     }
 
-    private void releaseIdempotent(String requestId) {
+    private void releaseIdempotent(String requestId, String owner) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return;
@@ -888,7 +933,8 @@ public class QuarantineServiceImpl implements QuarantineService {
         try {
             Resource node = resolver.getResource(idempotencyPath() + "/"
                     + idempotencyName(requestId));
-            if (node == null) {
+            // Pre-commit ownership check; the read-to-delete window is not a JCR property CAS.
+            if (node == null || !ClaimService.isOwnedBy(node.getValueMap(), owner)) {
                 return;
             }
             resolver.delete(node);
@@ -1127,25 +1173,32 @@ public class QuarantineServiceImpl implements QuarantineService {
             long cutoff = System.currentTimeMillis()
                     - settings.quarantineRetentionDays() * 24L * 60L * 60L * 1000L;
             long ceiling = settings.quarantineMaxMegabytes() * 1024L * 1024L;
-            List<Resource> all = new ArrayList<>();
+            record EvictCandidate(Resource node, long captured, long bytes) {
+            }
+            List<EvictCandidate> all = new ArrayList<>();
             long total = 0;
             for (Resource group : base.getChildren()) {
                 for (Resource child : group.getChildren()) {
-                    all.add(child);
-                    total += child.getValueMap().get(KEY_BYTES, 0L);
+                    ValueMap vm = child.getValueMap();
+                    long bytes = vm.get(KEY_BYTES, 0L);
+                    java.util.Date capturedDate = vm.get(KEY_CAPTURED, java.util.Date.class);
+                    long captured = capturedDate == null ? 0L : capturedDate.getTime();
+                    all.add(new EvictCandidate(child, captured, bytes));
+                    total += bytes;
                 }
             }
-            all.sort(Comparator.comparingLong(QuarantineServiceImpl::capturedMillis));
+            all.sort(Comparator.comparingLong(EvictCandidate::captured));
             java.util.Set<String> touchedGroups = new java.util.LinkedHashSet<>();
             int inBatch = 0;
-            for (Resource child : all) {
+            for (EvictCandidate candidate : all) {
                 if (cancelled != null && cancelled.getAsBoolean()) {
                     break;
                 }
-                long captured = capturedMillis(child);
+                long captured = candidate.captured();
                 boolean expired = captured > 0 && captured < cutoff;
                 if (expired || total > ceiling) {
-                    long bytes = child.getValueMap().get(KEY_BYTES, 0L);
+                    Resource child = candidate.node();
+                    long bytes = candidate.bytes();
                     Resource parent = child.getParent();
                     try {
                         resolver.delete(child);
@@ -1239,11 +1292,6 @@ public class QuarantineServiceImpl implements QuarantineService {
         } finally {
             resolver.close();
         }
-    }
-
-    private static long capturedMillis(Resource node) {
-        java.util.Date captured = node.getValueMap().get(KEY_CAPTURED, java.util.Date.class);
-        return captured == null ? 0L : captured.getTime();
     }
 
     // --- mapping --------------------------------------------------------------------------------

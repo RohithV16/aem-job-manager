@@ -50,6 +50,42 @@ class AuditWriteHealthTest {
     }
 
     @Test
+    void theErrorDetailTruncationNeverSplitsASurrogatePair() {
+        String detail = AuditWriteHealth.detail("x".repeat(299) + "😀" + "tail");
+
+        assertTrue(detail.endsWith("..."), detail);
+        assertFalse(Character.isHighSurrogate(detail.charAt(detail.length() - 4)));
+        for (int index = 0; index < detail.length(); index++) {
+            char ch = detail.charAt(index);
+            if (Character.isHighSurrogate(ch)) {
+                assertTrue(index + 1 < detail.length()
+                        && Character.isLowSurrogate(detail.charAt(index + 1)));
+                index++;
+            } else {
+                assertFalse(Character.isLowSurrogate(ch));
+            }
+        }
+    }
+
+    @Test
+    void malformedSurrogateAtTheBoundaryIsDroppedWithoutKeepingLoneSurrogates() {
+        String detail = AuditWriteHealth.detail("x".repeat(299) + "\uD83D" + "tail");
+
+        assertTrue(detail.endsWith("..."), detail);
+        assertEquals(302, detail.length());
+        for (int index = 0; index < detail.length(); index++) {
+            char ch = detail.charAt(index);
+            if (Character.isHighSurrogate(ch)) {
+                assertTrue(index + 1 < detail.length()
+                        && Character.isLowSurrogate(detail.charAt(index + 1)));
+                index++;
+            } else {
+                assertFalse(Character.isLowSurrogate(ch));
+            }
+        }
+    }
+
+    @Test
     void theErrorDetailIsRedactedOneLineAndBounded() {
         String detail = AuditWriteHealth.detail(
                 "javax.jcr.LoginException: password=super-secret\n\tat /var/aem-job-manager/audit");

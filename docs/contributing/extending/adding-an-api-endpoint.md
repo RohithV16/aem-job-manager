@@ -131,17 +131,30 @@ public class ExampleServlet extends ApiServlet {
             RequestGuard.requirePost(request);
             Map<String, Object> payload = ApiSupport.readPayload(request);
             String id = string(payload.get("id"));
-            // Validate role/state/reason here, then write INTENT before the mutation.
+            // Validate write mode/elevation, role, topic scope (ApiSupport.requireTopic), and
+            // state/reason here before writing INTENT.
+            if (!capabilities.writable()) {
+                throw new ApiException(403, JobActionPolicy.READ_ONLY, "Console is read-only.");
+            }
+            ApiSupport.requireTopic(capabilities, topic);
             boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
-                    "EXAMPLE", id, null, "INTENT",
+                    "EXAMPLE", id, topic, "INTENT",
                     "Example requested for " + id + ".", started, Map.of()));
             if (!intent) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so the example was not executed.");
             }
-            Map<String, Object> body = exampleService.run(id, payload);
+            Map<String, Object> body;
+            try {
+                body = exampleService.run(id, payload);
+            } catch (RuntimeException exception) {
+                audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                        "EXAMPLE", id, topic, "FAIL",
+                        "Example failed for " + id + ": " + exception.getMessage(), started, Map.of()));
+                throw exception;
+            }
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
-                    "EXAMPLE", id, null, "OK",
+                    "EXAMPLE", id, topic, "OK",
                     "Example completed for " + id + ".", started, Map.of()));
             noStore(response);
             writeJson(response, 200, body);

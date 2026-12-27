@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -445,6 +446,46 @@ class ElevationServiceImplTest {
     }
 
     @Test
+    void clearRevokedRefreshesBeforeReReadSoANewerGrantIsKept() throws Exception {
+        store();
+        String path = STORE + "/" + ElevationServiceImpl.nodeName("alice");
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
+        doAnswer(invocation -> {
+            Map<String, Object> backing = data.get(path);
+            backing.remove("revokedAt");
+            backing.put("expiresAt", Date.from(Instant.now().plusSeconds(600)));
+            backing.put("id", "grant-2");
+            return null;
+        }).when(resolver).refresh();
+
+        assertEquals(0, service.clearRevoked());
+        verify(resolver, org.mockito.Mockito.atLeastOnce()).refresh();
+        assertTrue(data.get(path).containsKey("expiresAt"), "a live replacement grant is kept");
+        assertEquals("grant-2", data.get(path).get("id"));
+    }
+
+    @Test
+    void clearLapsedRefreshesBeforeReReadSoANewerGrantIsKept() {
+        store();
+        String path = STORE + "/" + ElevationServiceImpl.nodeName("alice");
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().minusSeconds(60)), null);
+        ElevationService.State lapsed = service.lapsed().get(0);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Map<String, Object> backing = data.get(path);
+            backing.put("expiresAt", Date.from(Instant.now().plusSeconds(600)));
+            backing.put("id", "grant-2");
+            return null;
+        }).when(resolver).refresh();
+
+        assertFalse(service.clearLapsed(lapsed));
+        verify(resolver).refresh();
+        assertTrue(data.get(path).containsKey("expiresAt"), "a live replacement grant is kept");
+        assertEquals("grant-2", data.get(path).get("id"));
+    }
+
+    @Test
     void aRevokedRecordIsClearedByTheRevokedSweepAndNeverReportedAsLapsed() throws Exception {
         store();
         storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
@@ -507,6 +548,21 @@ class ElevationServiceImplTest {
         assertFalse(service.clearLapsed(new ElevationService.State(null, "alice", "r", null,
                 Instant.now().minusSeconds(60), Instant.now().minusSeconds(10))));
         verify(resolver, never()).commit();
+    }
+
+    @Test
+    void aPartialRevokedClearReportsTheRecordsAlreadyCleared() throws Exception {
+        store();
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
+        storedRecord(ElevationServiceImpl.nodeName("bob"), "bob",
+                Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
+        doNothing().doThrow(new PersistenceException("locked")).when(resolver).commit();
+
+        int cleared = service.clearRevoked();
+
+        assertEquals(1, cleared, "the owner committed before the failure is still reported");
+        verify(resolver).revert();
     }
 
     @Test

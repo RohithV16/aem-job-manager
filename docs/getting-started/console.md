@@ -159,7 +159,7 @@ behavior; dialog focus returns to the control that opened it.
   countdown. Polling pauses while the tab is hidden and stops when auto-refresh is Off. While active
   or queued work exists, list polling shortens to at most 5 seconds; an open job detail polls a
   non-terminal job at 5–10 seconds scaled by the preference, and pinned jobs follow
-  `max(10 seconds, auto-refresh)`. An **N new since you started** pill jumps to the top and
+  `max(20 seconds, auto-refresh)`. An **N new since you started** pill jumps to the top and
   acknowledges arrivals once.
 - **Table:** columns can be shown, hidden or moved up/down under **Columns & density**, and column
   headers can be dragged to reorder them; rows switch between **Compact** and **Comfortable** density.
@@ -195,7 +195,7 @@ behavior; dialog focus returns to the control that opened it.
   [Shared views and job links](../architecture/frontend.md#shared-views-and-job-links).
 - **Pins:** the pin button on a job detail adds the job to the sidebar **Pinned** section for this
   browser and instance (up to 20). Pinned jobs keep their state snapshot and poll live state while
-  non-terminal and auto-refresh is on, at `max(10 seconds, auto-refresh)`; state changes use the
+  non-terminal and auto-refresh is on, at `max(20 seconds, auto-refresh)`; state changes use the
   same screen-reader announcements. Pins are local to the browser, not shared team state.
 
 ## Job popup and full page

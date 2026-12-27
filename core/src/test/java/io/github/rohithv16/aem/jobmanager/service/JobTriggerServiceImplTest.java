@@ -785,7 +785,9 @@ class JobTriggerServiceImplTest {
         when(recovered.getProperty("ajm:triggerFingerprint"))
                 .thenAnswer(invocation -> fingerprint.get());
         when(jobManager.getJob(anyString(), any())).thenThrow(new IllegalStateException("no filter"));
-        when(jobManager.findJobs(any(), anyString(), anyLong(), any()))
+        when(jobManager.findJobs(eq(JobManager.QueryType.ALL), anyString(), anyLong(), any()))
+                .thenReturn(List.of());
+        when(jobManager.findJobs(eq(JobManager.QueryType.HISTORY), anyString(), anyLong(), any()))
                 .thenReturn(List.of(recovered));
 
         JobTriggerService.TriggerResult result = service.trigger(command("com/acme/import",
@@ -793,6 +795,9 @@ class JobTriggerServiceImplTest {
 
         assertEquals("recovered-job", result.jobId());
         assertTrue(result.replayed());
+        verify(jobManager).findJobs(eq(JobManager.QueryType.ALL), eq("com/acme/import"), anyLong(), any());
+        verify(jobManager).findJobs(eq(JobManager.QueryType.HISTORY), eq("com/acme/import"), anyLong(), any());
+        verify(jobManager, never()).findJobs(eq(JobManager.QueryType.ERROR), anyString(), anyLong(), any());
         verify(jobManager, never()).createJob(anyString());
     }
 
@@ -892,6 +897,16 @@ class JobTriggerServiceImplTest {
                 new JobDtos.Pagination(1, 1, false, false, "2026-12-11T00:00:00Z", null, false, 1),
                 List.of(), false, List.of("SUCCEEDED"), unrestricted(), "2026-12-11T00:00:00Z",
                 List.of(), null, null, JobDtos.Summary.empty());
+    }
+
+    @Test
+    void invalidJobIdIsRejectedBeforeCallingGetJobById() {
+        ApiException error = assertThrows(ApiException.class,
+                () -> service.template("job' or '1'='1", unrestricted()));
+
+        assertEquals(404, error.status());
+        assertEquals("JOB_NOT_FOUND", error.code());
+        verify(jobManager, never()).getJobById(anyString());
     }
 
     private void set(String field, Object value) throws Exception {
