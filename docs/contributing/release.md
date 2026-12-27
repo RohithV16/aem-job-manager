@@ -159,4 +159,8 @@ step 8 (`git push`/tag) or step 9 (`gh release create`) fails after Central succ
    `release: v<version>`, create the annotated tag `v<version>`, and push both.
 3. Create the GitHub Release for `v<version>` with the signed/provenance assets (or fix forward with
    a new patch release), then set `main` to the next `-SNAPSHOT` and commit
-   `chore: begin <next-version>` so `main` does not stay on the released version.
+   `chore: begin <next-version>` so `main` does not stay on the released version. The workflow
+   publishes the signed/attested GitHub Release before deploying to Maven Central so a GitHub
+   failure cannot leave Central published without a release; the `all` module's initialize-phase
+   clean during deploy wipes `all/target` only after the GitHub assets are uploaded, and the
+   re-verify step restores the final checksum files.

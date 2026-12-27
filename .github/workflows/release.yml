@@ -20,10 +20,10 @@ name: release
 #
 # Ordering is deliberate: the gate records the tested commit SHA; the environment-protected
 # publish job checks out that exact SHA, builds and inspects the artifacts and preflights the docs
-# update BEFORE the immutable Central deploy, then updates the docs, commits, tags and publishes
-# the GitHub Release. A failed build or failed Central publish leaves `main`, a tag and GitHub
-# untouched. Because Central publication is automatic and immutable, a failure after a successful
-# Central publish means fixing forward.
+# update BEFORE publishing. It updates the docs, commits, tags and publishes the GitHub Release
+# first, then deploys to immutable Maven Central, so a GitHub Release failure cannot leave Central
+# published without a release. Because Central publication is automatic and immutable, a failure
+# after a successful Central publish means fixing forward.
 
 on:
   workflow_dispatch:
@@ -228,6 +228,14 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: ./scripts/verify-all-package.sh "$VERSION"
 
+      - name: Preflight docs and changelog updates
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: python3 scripts/update-release-docs.py "$VERSION" --dry-run
+
+      # All release assets are staged, attested, signed and verified BEFORE the immutable Maven
+      # Central deploy. The GitHub Release is published first, then Maven Central, so a GitHub
+      # failure cannot leave Central published without a release.
       - name: Attest release artifacts
         id: attest
         if: ${{ inputs.github_release }}
@@ -263,29 +271,22 @@ jobs:
             gpg --batch --verify "${file}.asc" "$file"
           done
 
-      - name: Preflight docs and changelog updates
+      - name: Verify GitHub release assets exist
+        if: ${{ inputs.github_release }}
         env:
           VERSION: ${{ steps.release.outputs.version }}
-        run: python3 scripts/update-release-docs.py "$VERSION" --dry-run
-
-      - name: Publish on Maven Central
-        if: env.CENTRAL_ENABLED == 'true'
-        env:
-          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
         run: |
           set -euo pipefail
-          # setup-java's settings.xml refers to the Central credentials through `${env.*}`; without
-          # them in this step's environment Maven leaves the placeholder literal and the Central
-          # Portal answers 401 on upload.
-          mvn -B -ntp -Prelease -DskipTests deploy
-
-      - name: Re-verify deployed artifacts and checksums
-        if: env.CENTRAL_ENABLED == 'true'
-        env:
-          VERSION: ${{ steps.release.outputs.version }}
-        run: ./scripts/verify-all-package.sh "$VERSION"
+          for file in \
+            "all/target/aem-job-manager.all-${VERSION}.zip" \
+            "all/target/aem-job-manager.all-${VERSION}.zip.asc" \
+            "all/target/aem-job-manager.core-${VERSION}.jar" \
+            "all/target/aem-job-manager.core-${VERSION}.jar.asc" \
+            "all/target/SHA256SUMS" \
+            "all/target/SHA256SUMS.asc" \
+            "all/target/aem-job-manager-${VERSION}.sigstore.json"; do
+            test -s "$file" || { echo "::error::missing release asset $file"; exit 1; }
+          done
 
       # Keep the changelog and docs pointed at the release that just shipped. Maven Central can
       # lag GitHub Releases, so the Maven snippets and latest-Central notes only advance when this
@@ -348,6 +349,27 @@ jobs:
             --generate-notes \
             "${NOTES_START[@]}" \
             --notes "$NOTES"
+
+      # Maven Central deploys only after the GitHub Release exists. The all module's initialize-phase
+      # clean wipes all/target during deploy; re-verify restores the final checksum files afterward.
+      - name: Publish on Maven Central
+        if: env.CENTRAL_ENABLED == 'true'
+        env:
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # setup-java's settings.xml refers to the Central credentials through `${env.*}`; without
+          # them in this step's environment Maven leaves the placeholder literal and the Central
+          # Portal answers 401 on upload.
+          mvn -B -ntp -Prelease -DskipTests deploy
+
+      - name: Re-verify deployed artifacts and checksums
+        if: env.CENTRAL_ENABLED == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: ./scripts/verify-all-package.sh "$VERSION"
 
       # A push made with the workflow token does not start push-triggered workflows such as
       # site.yml, so dispatch the Pages build explicitly after the release commit lands.
