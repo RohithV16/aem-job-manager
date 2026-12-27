@@ -65,14 +65,14 @@ If you do not have a clone, download the script from a tagged release and inspec
 it (avoid piping mutable `main` directly into `bash`):
 
 ```bash
-curl -sSLO https://raw.githubusercontent.com/RohithV16/aem-job-manager/v1.1.5/scripts/install-job-manager-package.sh
+curl -sSLO https://raw.githubusercontent.com/RohithV16/aem-job-manager/v1.1.6/scripts/install-job-manager-package.sh
 less install-job-manager-package.sh
 bash install-job-manager-package.sh
 ```
 
 The script installs the latest GitHub Release `aem-job-manager.all-<version>.zip` on
 `http://localhost:4502` (`admin:admin`), confirms Package Manager reports the version as installed,
-and removes older versions. Pass `-v 1.1.5` / `-v v1.1.5` to pick a release, `-p 4502` / `--host`
+and removes older versions. Pass `-v 1.1.6` / `-v v1.1.6` to pick a release, `-p 4502` / `--host`
 for another instance, or `-f` to reinstall. Requires `bash`, `curl` and `python3`.
 
 ### Manual install (any author instance)
@@ -98,7 +98,7 @@ need a FileVault `<embedded>` entry and a matching filter root.
    <dependency>
      <groupId>io.github.rohithv16</groupId>
      <artifactId>aem-job-manager.all</artifactId>
-     <version>1.1.5</version>
+     <version>1.1.6</version>
      <type>zip</type>
    </dependency>
    ```

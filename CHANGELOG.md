@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## 1.1.6 — 2026-12-27
+
 ### 2026-12-27
 
 - **Core hardening and concurrency refactor** — validates job ids before Sling `getJobById`, makes quarantine redrive claim release owner-checked and reports redaction state when the post-commit re-read fails, uses `ALL`/`HISTORY` primary recovery and lineage scans with per-state fallback on saturated mixed-state windows and fails closed (`503 REQUEST_RECOVERY_INCOMPLETE`) when trigger/redrive recovery stays inconclusive, and persists the recovered job's applied marker during trigger lineage recovery, clears lapsed/revoked elevation records under the per-user lock, refunds exact relay rate-limit slots and refuses sends while deactivation is draining, matches IP SAN certificates with strict ASCII literal parsing and rejects control characters in webhook paths, bounds `JobMapper` budgets by JSON-escaped property names and values (including top-level names, strings and non-finite numbers), redacts non-String leaves and keys in nested containers without corrupting formatted punctuation, formats surrogate-safe truncated text in `JobMapper`/audit rows/audit health/audit metadata, shares a bounded scan executor/semaphore in `JobQueryServiceImpl` and requests cancellation of timed-out scan tasks (cooperative; a non-interruptible repository call holds its permit until it returns), and streams CSV exports row by row.

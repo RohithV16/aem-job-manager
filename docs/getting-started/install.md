@@ -44,7 +44,7 @@ Without a clone, download the script from a tagged release and inspect it before
 piping mutable `main` directly into `bash`):
 
 ```bash
-curl -sSLO https://raw.githubusercontent.com/RohithV16/aem-job-manager/v1.1.5/scripts/install-job-manager-package.sh
+curl -sSLO https://raw.githubusercontent.com/RohithV16/aem-job-manager/v1.1.6/scripts/install-job-manager-package.sh
 less install-job-manager-package.sh
 bash install-job-manager-package.sh
 ```
@@ -97,7 +97,7 @@ into your package:
    <dependency>
      <groupId>io.github.rohithv16</groupId>
      <artifactId>aem-job-manager.all</artifactId>
-     <version>1.1.5</version>
+     <version>1.1.6</version>
      <type>zip</type>
    </dependency>
    ```

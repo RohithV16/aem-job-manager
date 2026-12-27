@@ -24,11 +24,11 @@ const repo1MavenUrl = 'https://repo1.maven.org/maven2/io/github/rohithv16/aem-jo
 const mvnRepositoryUrl = 'https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager.all';
 const sonarCloudUrl = 'https://sonarcloud.io/project/overview?id=RohithV16_aem-job-manager';
 const scorecardUrl = 'https://scorecard.dev/viewer/?uri=github.com/RohithV16/aem-job-manager';
-const quickInstall = 'curl -sSLO https://raw.githubusercontent.com/RohithV16/aem-job-manager/v1.1.5/scripts/install-job-manager-package.sh && bash install-job-manager-package.sh';
+const quickInstall = 'curl -sSLO https://raw.githubusercontent.com/RohithV16/aem-job-manager/v1.1.6/scripts/install-job-manager-package.sh && bash install-job-manager-package.sh';
 const mavenDependency = `<dependency>
   <groupId>io.github.rohithv16</groupId>
   <artifactId>aem-job-manager.all</artifactId>
-  <version>1.1.5</version>
+  <version>1.1.6</version>
   <type>zip</type>
 </dependency>`;
 const docAsset = (path: string) => href(`docs-assets/website-assets/${path}`);
@@ -196,7 +196,7 @@ const tourCards = [
                 <Icon name="copy" size={14} /><span data-copy-label>Copy</span>
               </button>
             </div>
-            <p class="hero-code-note mono">Resolves the latest tagged GitHub Release; pin with <code>-v 1.1.5</code>.</p>
+            <p class="hero-code-note mono">Resolves the latest tagged GitHub Release; pin with <code>-v 1.1.6</code>.</p>
             <div class="hero-proof">
               {heroFeatures.map((item) => (
                 <div class="hero-proof-item">
@@ -255,7 +255,7 @@ const tourCards = [
           <div class="proof-grid embed-grid">
             <article class="proof-figure">
               <div class="proof-frame">
-                <div class="proof-frame-bar mono"><b>Option 1 — Cloud Manager dependency</b><span>Maven Central · 1.1.5</span></div>
+                <div class="proof-frame-bar mono"><b>Option 1 — Cloud Manager dependency</b><span>Maven Central · 1.1.6</span></div>
                 <div class="install-card-code">
                   <span class="mono install-prompt" aria-hidden="true">›</span>
                   <code>{mavenDependency}</code>
@@ -264,7 +264,7 @@ const tourCards = [
                   </button>
                 </div>
               </div>
-              <figcaption>Embed the installable <code>all</code> zip in your project's <code>all</code> module (dependency plus FileVault <code>&lt;embedded&gt;</code>; see the <a href={installUrl}>install guide</a>). This pins the latest Maven Central release (1.1.5); Maven Central can lag <a href={releasesUrl} target="_blank" rel="noopener">GitHub Releases</a>, so check Releases for a newer tag.</figcaption>
+              <figcaption>Embed the installable <code>all</code> zip in your project's <code>all</code> module (dependency plus FileVault <code>&lt;embedded&gt;</code>; see the <a href={installUrl}>install guide</a>). This pins the latest Maven Central release (1.1.6); Maven Central can lag <a href={releasesUrl} target="_blank" rel="noopener">GitHub Releases</a>, so check Releases for a newer tag.</figcaption>
             </article>
             <article class="proof-figure">
               <div class="proof-frame">
