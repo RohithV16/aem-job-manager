@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## 1.1.7 — 2026-12-27
+
 - **Release publishes GitHub assets before Maven Central** — the release workflow attests, signs and verifies the `all` zip, core jar, checksums and provenance bundle, publishes the GitHub Release first, and only then deploys Maven Central, so a GitHub Release failure cannot leave Central published without a release; the workflow also asserts every GitHub release asset exists before committing the release tag.
 
 ## 1.1.6 — 2026-12-27
