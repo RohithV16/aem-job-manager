@@ -163,7 +163,10 @@
       if (seq !== searchSeq) return;
       if (!pf) {
         searchResults.innerHTML = '';
-        searchStatus.innerHTML = `Search is temporarily unavailable. <a href="${docsUrl}">Browse the docs</a>.`;
+        const link = document.createElement('a');
+        link.href = docsUrl;
+        link.textContent = 'Browse the docs';
+        searchStatus.replaceChildren('Search is temporarily unavailable. ', link, '.');
         return;
       }
       const response = await pf.search(trimmed);
@@ -172,8 +175,18 @@
       if (seq !== searchSeq) return;
       if (!items.length) {
         searchResults.innerHTML = '';
-        const safeQuery = trimmed.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-        searchStatus.innerHTML = `No results for "${safeQuery}" — try a key like <code>readOnlyMode</code> or <a href="${docsUrl}">browse all docs</a>.`;
+        const code = document.createElement('code');
+        code.textContent = 'readOnlyMode';
+        const link = document.createElement('a');
+        link.href = docsUrl;
+        link.textContent = 'browse all docs';
+        searchStatus.replaceChildren(
+          `No results for "${trimmed}" — try a key like `,
+          code,
+          ' or ',
+          link,
+          '.'
+        );
         return;
       }
       searchStatus.textContent = `${response.results.length} result${response.results.length === 1 ? '' : 's'}${response.results.length > 12 ? ' (showing top 12)' : ''} · ↑↓ to choose, Enter to open`;

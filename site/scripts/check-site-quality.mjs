@@ -15,11 +15,55 @@ function walk(dir) {
   return out;
 }
 
+function stripBetween(html, startToken, endToken) {
+  let out = '';
+  let cursor = 0;
+  while (cursor < html.length) {
+    const start = html.indexOf(startToken, cursor);
+    if (start === -1) {
+      out += html.slice(cursor);
+      break;
+    }
+    out += html.slice(cursor, start);
+    const end = html.indexOf(endToken, start + startToken.length);
+    if (end === -1) break;
+    cursor = end + endToken.length;
+  }
+  return out;
+}
+
+function stripTagBlock(html, tagName) {
+  const lower = html.toLowerCase();
+  const openToken = `<${tagName}`;
+  const closeToken = `</${tagName}`;
+  let out = '';
+  let cursor = 0;
+  while (cursor < html.length) {
+    const start = lower.indexOf(openToken, cursor);
+    if (start === -1) {
+      out += html.slice(cursor);
+      break;
+    }
+    const afterName = html[start + openToken.length];
+    if (afterName && !/[\s>/]/.test(afterName)) {
+      out += html.slice(cursor, start + openToken.length);
+      cursor = start + openToken.length;
+      continue;
+    }
+    out += html.slice(cursor, start);
+    const openEnd = html.indexOf('>', start + openToken.length);
+    if (openEnd === -1) break;
+    const closeStart = lower.indexOf(closeToken, openEnd + 1);
+    if (closeStart === -1) break;
+    const closeEnd = html.indexOf('>', closeStart + closeToken.length);
+    if (closeEnd === -1) break;
+    cursor = closeEnd + 1;
+  }
+  return out;
+}
+
 function stripNonMarkup(html) {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  return stripTagBlock(stripTagBlock(stripBetween(html, '<!--', '-->'), 'script'), 'style');
 }
 
 const errors = [];

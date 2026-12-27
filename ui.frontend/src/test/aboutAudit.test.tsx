@@ -445,7 +445,7 @@ describe('About: a probe that could not decide', () => {
   it('never renders the raw placeholder label as the environment name', async () => {
     renderAbout(meta({
       environment: {
-        label: '${env:AJM_ENV}'.replace('${env:AJM_ENV}', '$' + '{env:AJM_ENV}'),
+        label: '${env:AJM_ENV}',
         configured: true, unresolved: true,
         detail: 'Placeholder was not substituted.',
       },
