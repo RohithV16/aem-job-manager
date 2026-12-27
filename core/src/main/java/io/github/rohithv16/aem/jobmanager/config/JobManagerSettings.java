@@ -112,7 +112,7 @@ public class JobManagerSettings {
     private volatile String relaySlackWebhookUrl = "";
     private volatile String relayTeamsWebhookUrl = "";
     private final AtomicReference<List<String>> relayEmailRecipients = new AtomicReference<>(List.of());
-    private volatile String relayConsoleUrl = "";
+    private volatile String environmentAuthorDomain = "";
     private volatile boolean relayNotifyFailures = true;
     private volatile boolean relayNotifyOperations = true;
     private volatile boolean relayNotifySuccesses;
@@ -185,7 +185,7 @@ public class JobManagerSettings {
         relaySlackWebhookUrl = trim(config.relaySlackWebhookUrl());
         relayTeamsWebhookUrl = trim(config.relayTeamsWebhookUrl());
         relayEmailRecipients.set(List.copyOf(set(config.relayEmailRecipients())));
-        relayConsoleUrl = trim(config.relayConsoleUrl());
+        environmentAuthorDomain = trim(config.environmentAuthorDomain());
         relayNotifyFailures = config.relayNotifyFailures();
         relayNotifyOperations = config.relayNotifyOperations();
         relayNotifySuccesses = config.relayNotifySuccesses();
@@ -644,7 +644,7 @@ public class JobManagerSettings {
     public String relaySlackWebhookUrl() { return relaySlackWebhookUrl; }
     public String relayTeamsWebhookUrl() { return relayTeamsWebhookUrl; }
     public List<String> relayEmailRecipients() { return relayEmailRecipients.get(); }
-    public String relayConsoleUrl() { return relayConsoleUrl; }
+    public String environmentAuthorDomain() { return environmentAuthorDomain; }
     public boolean relayNotifyFailures() { return relayNotifyFailures; }
     public boolean relayNotifyOperations() { return relayNotifyOperations; }
     public boolean relayNotifySuccesses() { return relayNotifySuccesses; }

@@ -667,7 +667,7 @@ class ChatOpsRelayImplTest {
     @Test
     void failureRecordFallbacksCoverEmptyPropertiesNullFieldsAndTruncation() {
         when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com"));
-        when(settings.relayConsoleUrl()).thenReturn("https://console.example/dashboard.html");
+        when(settings.environmentAuthorDomain()).thenReturn("https://console.example/dashboard.html");
         String longJobId = "job-" + "x".repeat(120);
         String hugeLog = "\uD83D\uDE00".repeat(80_000);
         JobDtos.QuarantineRecord failure = new JobDtos.QuarantineRecord(
@@ -680,6 +680,34 @@ class ChatOpsRelayImplTest {
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
         assertTrue(emails.size() == 1 && emails.get(0).isBoolHasAttachments());
         assertTrue(emails.get(0).getSubject().contains("FAILURE"));
+    }
+
+    @Test
+    void bareOriginConsoleUrlAppendsDefaultDashboardPath() {
+        when(settings.relayMaxPerInterval()).thenReturn(10);
+        when(settings.environmentAuthorDomain()).thenReturn("https://author-p12345.adobeaemcloud.com");
+        JobDtos.QuarantineRecord failure = new JobDtos.QuarantineRecord(
+                "fp/job-origin", "job-origin", "fp", "com/acme/import", "Import", "default",
+                "FAILED", "ERROR", "boom", Map.of(), false, "stack", "log", false, false,
+                "2026-12-17T08:00:00Z", null, null, 12L, null, null);
+
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, relay.afterJobFailure(failure, null).outcome());
+        assertTrue(bodies.get(0).contains(
+                "Open: https://author-p12345.adobeaemcloud.com/apps/aem-job-manager/content/dashboard.html"),
+                bodies.get(0));
+
+        bodies.clear();
+        assertEquals(ChatOpsRelay.Outcome.QUEUED,
+                relay.afterJobFailure(failure, "https://author-p12345.adobeaemcloud.com/").outcome());
+        assertTrue(bodies.get(0).contains(
+                "Open: https://author-p12345.adobeaemcloud.com/apps/aem-job-manager/content/dashboard.html"),
+                bodies.get(0));
+
+        bodies.clear();
+        assertEquals(ChatOpsRelay.Outcome.QUEUED,
+                relay.afterJobFailure(failure, "https://console.example/custom/path.html").outcome());
+        assertTrue(bodies.get(0).contains("Open: https://console.example/custom/path.html"),
+                bodies.get(0));
     }
 
     @Test

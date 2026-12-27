@@ -66,7 +66,7 @@ Open: https://author.example.com/apps/aem-job-manager/content/dashboard.html
   success-digest emails never carry an attachment.
 - Attachment content is redacted and capped at 256 KB with an explicit `...[truncated]` marker; the
   notification text is capped at 64 KB. Slack and Teams cannot upload files, so chat receives a
-  fixed 10-line redacted excerpt and the console link when `relayConsoleUrl` is set.
+  fixed 10-line redacted excerpt and the console link when `environmentAuthorDomain` is set.
 - Background failure notifications are suppressed for hidden topics and topics outside the
   console's operable scope. A failed action batch is notified with its action summary and per-job
   outcomes.
@@ -88,7 +88,7 @@ Copy this minimum configuration under `config.author` (or set the same keys in t
   "relayEmailRecipients": ["ops@example.com"],
   "relaySlackWebhookUrl": "",
   "relayTeamsWebhookUrl": "",
-  "relayConsoleUrl": "https://author.example.com/apps/aem-job-manager/content/dashboard.html",
+  "environmentAuthorDomain": "https://author-p12345.adobeaemcloud.com",
   "relayNotifyFailures": true,
   "relayNotifyOperations": true,
   "relayNotifySuccesses": false,
@@ -102,7 +102,7 @@ Copy this minimum configuration under `config.author` (or set the same keys in t
 | `relayEmailRecipients` | `[]` | Recipients for every class; any non-empty list enables email and failure emails attach the `.txt` log to all of them |
 | `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; a valid non-empty URL enables Slack |
 | `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; a valid non-empty URL enables Teams |
-| `relayConsoleUrl` | `""` | Absolute console URL used in the "Open:" line; when blank the link is omitted from notifications and readiness shows a `WARN` (when notifications are enabled) |
+| `environmentAuthorDomain` | `""` | Author domain/origin (e.g. `https://author-p12345.adobeaemcloud.com`) or full console URL used in the "Open:" line; a bare origin automatically gets `/apps/aem-job-manager/content/dashboard.html` appended. When blank the link is omitted from notifications and readiness shows a `WARN` (when notifications are enabled) |
 | `relayNotifyFailures` | `true` | Immediate failure notifications |
 | `relayNotifyOperations` | `true` | Immediate write-operation notifications |
 | `relayNotifySuccesses` | `false` | Enable the cron success digest |

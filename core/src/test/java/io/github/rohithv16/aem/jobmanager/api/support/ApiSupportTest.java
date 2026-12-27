@@ -161,12 +161,12 @@ class ApiSupportTest {
 
     @Test
     void consoleUrlReturnsOnlyTheConfiguredValueAndNeverTheHostHeader() {
-        when(settings.relayConsoleUrl()).thenReturn("");
+        when(settings.environmentAuthorDomain()).thenReturn("");
         when(request.getHeader("Host")).thenReturn("evil.example");
         assertNull(ApiSupport.consoleUrl(context),
-                "a blank relayConsoleUrl must not fall back to the Host header");
+                "a blank environmentAuthorDomain must not fall back to the Host header");
 
-        when(settings.relayConsoleUrl()).thenReturn("  https://console.example/apps.html  ");
+        when(settings.environmentAuthorDomain()).thenReturn("  https://console.example/apps.html  ");
         assertEquals("https://console.example/apps.html",
                 ApiSupport.consoleUrl(context));
     }

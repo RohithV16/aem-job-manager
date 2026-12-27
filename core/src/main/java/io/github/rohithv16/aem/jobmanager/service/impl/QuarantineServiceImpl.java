@@ -309,7 +309,7 @@ public class QuarantineServiceImpl implements QuarantineService {
             return;
         }
         try {
-            target.afterJobFailure(quarantineRecord, settings.relayConsoleUrl());
+            target.afterJobFailure(quarantineRecord, settings.environmentAuthorDomain());
         } catch (RuntimeException exception) {
             LOG.debug("Unable to notify the relay about quarantined job {}",
                     quarantineRecord.jobId(), exception);

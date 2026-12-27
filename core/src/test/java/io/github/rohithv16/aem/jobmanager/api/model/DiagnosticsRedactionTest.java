@@ -17,7 +17,7 @@ class DiagnosticsRedactionTest {
     void healthSinksWriteHealthAndRetentionBlocksAreRedactedRecursively() {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("health", Map.of("rows", List.of(Map.of(
-                "detail", "relayConsoleUrl=https://author.example.com?token=supersecret",
+                "detail", "environmentAuthorDomain=https://author.example.com?token=supersecret",
                 "fix", "password=hunter2")),
                 "status", "WARN"));
         body.put("sinks", List.of(Map.of(

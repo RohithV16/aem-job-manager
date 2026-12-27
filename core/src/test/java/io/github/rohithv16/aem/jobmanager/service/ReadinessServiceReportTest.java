@@ -465,12 +465,12 @@ class ReadinessServiceReportTest {
     @Test
     void relayEnabledWithoutAConsoleUrlIsAWarn() {
         when(settings.relayEnabled()).thenReturn(true);
-        when(settings.relayConsoleUrl()).thenReturn("");
+        when(settings.environmentAuthorDomain()).thenReturn("");
         ReadinessService.Check check = check(service.report(null), "relayLinks");
         assertEquals("WARN", check.status());
-        assertTrue(check.detail().contains("relayConsoleUrl"), check.detail());
+        assertTrue(check.detail().contains("environmentAuthorDomain"), check.detail());
 
-        when(settings.relayConsoleUrl()).thenReturn("https://console.example/");
+        when(settings.environmentAuthorDomain()).thenReturn("https://console.example/");
         assertEquals("PASS", check(service.report(null), "relayLinks").status());
     }
 

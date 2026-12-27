@@ -504,11 +504,11 @@ public class ReadinessServiceImpl implements ReadinessService {
             return Check.skip(RELAY_ID, RELAY_LABEL,
                     "Outbound notifications are disabled; no console link is needed.");
         }
-        String url = settings.relayConsoleUrl();
+        String url = settings.environmentAuthorDomain();
         if (url == null || url.isBlank()) {
             return Check.warn(RELAY_ID, RELAY_LABEL,
-                    "relayEnabled is true but relayConsoleUrl is blank, so notifications omit the console link.",
-                    "Set relayConsoleUrl to the absolute console URL for this environment.");
+                    "relayEnabled is true but environmentAuthorDomain is blank, so notifications omit the console link.",
+                    "Set environmentAuthorDomain to the author origin for this environment (for example https://author-p12345.adobeaemcloud.com).");
         }
         return Check.pass(RELAY_ID, RELAY_LABEL, "Notifications link to " + url.trim() + ".");
     }

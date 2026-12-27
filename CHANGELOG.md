@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 2026-12-27
+
+- **Renamed `relayConsoleUrl` to `environmentAuthorDomain` (breaking config change)** — renamed the OSGi config key and readiness/notification references from `relayConsoleUrl` to `environmentAuthorDomain`, and updated `ChatOpsRelayImpl.safeConsoleUrl()` to automatically append `/apps/aem-job-manager/content/dashboard.html` when only a bare HTTP(S) origin (e.g. `https://author-p12345.adobeaemcloud.com`) is provided; full URLs with a path are kept verbatim.
+
 ### 2026-12-26
 
 - **Topic picker “All topics” row fixed** — the “All topics” option now keeps a 14 px checkbox beside a stretched label instead of stretching the checkbox across the row; topic options share the same labelled layout.

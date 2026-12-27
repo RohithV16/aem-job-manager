@@ -60,7 +60,7 @@ class TriggerJobServletAemContextTest {
         settings = mock(JobManagerSettings.class);
         when(settings.requireReason()).thenReturn(true);
         when(settings.minReasonLength()).thenReturn(3);
-        when(settings.relayConsoleUrl()).thenReturn(null);
+        when(settings.environmentAuthorDomain()).thenReturn(null);
 
         triggerService = mock(JobTriggerService.class);
         relay = mock(ChatOpsRelay.class);

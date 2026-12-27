@@ -285,12 +285,12 @@ class JobManagerSettingsTest {
                 "environmentLabel", "   ",
                 "relaySlackWebhookUrl", "   ",
                 "relayTeamsWebhookUrl", "   ",
-                "relayConsoleUrl", "  https://author.example.com  "));
+                "environmentAuthorDomain", "  https://author.example.com  "));
 
         assertEquals("", settings.environmentLabel());
         assertEquals("", settings.relaySlackWebhookUrl());
         assertEquals("", settings.relayTeamsWebhookUrl());
-        assertEquals("https://author.example.com", settings.relayConsoleUrl());
+        assertEquals("https://author.example.com", settings.environmentAuthorDomain());
     }
 
     @Test

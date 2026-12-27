@@ -205,7 +205,7 @@ public class SuccessDigestJobExecutor implements JobExecutor {
     }
 
     private void sendDigest(List<ChatOpsRelay.Item> items, long queryStart) {
-        ChatOpsRelay.Delivery delivery = relay.afterSuccessDigest(items, settings.relayConsoleUrl());
+        ChatOpsRelay.Delivery delivery = relay.afterSuccessDigest(items, settings.environmentAuthorDomain());
         boolean queued = delivery != null && delivery.outcome() == ChatOpsRelay.Outcome.QUEUED;
         if (queued) {
             storeCursor(queryStart);

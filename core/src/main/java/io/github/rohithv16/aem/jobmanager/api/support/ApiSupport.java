@@ -349,13 +349,13 @@ public final class ApiSupport {
     }
 
     /**
-     * The link line in a notification. Only an explicit {@code relayConsoleUrl} is used;
+     * The link line in a notification. Only an explicit {@code environmentAuthorDomain} is used;
      * the Host header is client-controlled and must never become a link in an outbound message.
      * A blank configuration therefore omits the link, and readiness warns about it.
      */
     public static String consoleUrl(ConsoleContext context) {
         JobManagerSettings settings = context == null ? null : context.settings();
-        String configured = settings == null ? "" : settings.relayConsoleUrl();
+        String configured = settings == null ? "" : settings.environmentAuthorDomain();
         return configured == null || configured.isBlank() ? null : configured.trim();
     }
 

@@ -207,7 +207,7 @@ naming all three keys, or when a configured group does not exist or malformed `t
 WARN; empty lists are SKIPped on the read-only publish tier), `serviceUser` (the ServiceUserMapper mapping), `audit` (the service user can write
 `/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic; empty `topicPrefixes` still passes when `topicMappings` populate the custom scope), `topicMappings` (malformed `topicMappings` entries with an extra `|` or a blank topic part are ignored at runtime with a WARN and reported here as a WARN naming each raw entry and the `topic|Label` fix hint; an empty list is SKIP, valid entries are PASS), `ownership`
 (two rules claim the topic; unsupported wildcard patterns WARN), `environment` (an unresolved placeholder), `ticketPattern` (an invalid
-elevation ticket regex), `relayLinks` (a blank `relayConsoleUrl` while notifications are enabled),
+elevation ticket regex), `relayLinks` (a blank `environmentAuthorDomain` while notifications are enabled),
 `relaySuccessCron` (the success digest is enabled with a blank or invalid cron), `auditSinks` (FAIL when the configured sinks could accept no record, WARN for unregistered ids or a sink-only setup with no durable store), `retention` (FAIL when `auditRetentionCron` is invalid, the schedule is suspended or no scheduled retention job exists; WARN when the schedule cannot be read, its cron differs or the last run failed or has been RUNNING >24h; SKIP when the JobManager is unavailable; PASS when scheduled and healthy) and `topology` (the
 probe could not prove the platform). Each row is `PASS`, `WARN`, `FAIL` or `SKIP`; `fix` is null for
 `PASS` and `SKIP` rows and named for failures/warnings. The same rows are exposed by `/api/health.model.json`.
