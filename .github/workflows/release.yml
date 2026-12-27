@@ -135,12 +135,14 @@ jobs:
       CENTRAL_REQUESTED: ${{ inputs.maven_central }}
     steps:
       # Check out the exact commit that passed `gate`, not whatever `main` points at now.
+      # Authenticate over SSH with the write-enabled Deploy Key so `git push` can bypass
+      # the `protect-main` ruleset (GitHub personal repos cannot bypass GITHUB_TOKEN).
       - name: Check out the gated commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.gate.outputs.tested_sha }}
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       - name: Validate Maven Central credentials
         if: env.CENTRAL_REQUESTED == 'true'
