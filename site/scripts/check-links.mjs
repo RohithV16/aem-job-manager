@@ -23,18 +23,47 @@ function walk(dir) {
   }
   return out;
 }
+const HTML_ENTITIES = {
+  '&amp;': '&',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&lt;': '<',
+  '&gt;': '>',
+};
 function decodeEntities(value) {
-  return value
-    .replaceAll('&amp;', '&')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>');
+  return value.replace(/&(?:amp|quot|#39|lt|gt);/g, (entity) => HTML_ENTITIES[entity]);
+}
+function stripTagBlock(html, tagName) {
+  const lower = html.toLowerCase();
+  const openToken = `<${tagName}`;
+  const closeToken = `</${tagName}`;
+  let out = '';
+  let cursor = 0;
+  while (cursor < html.length) {
+    const start = lower.indexOf(openToken, cursor);
+    if (start === -1) {
+      out += html.slice(cursor);
+      break;
+    }
+    const afterName = html[start + openToken.length];
+    if (afterName && !/[\s>/]/.test(afterName)) {
+      out += html.slice(cursor, start + openToken.length);
+      cursor = start + openToken.length;
+      continue;
+    }
+    out += html.slice(cursor, start);
+    const openEnd = html.indexOf('>', start + openToken.length);
+    if (openEnd === -1) break;
+    const closeStart = lower.indexOf(closeToken, openEnd + 1);
+    if (closeStart === -1) break;
+    const closeEnd = html.indexOf('>', closeStart + closeToken.length);
+    if (closeEnd === -1) break;
+    cursor = closeEnd + 1;
+  }
+  return out;
 }
 function stripNonMarkup(html) {
-  return html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  return stripTagBlock(stripTagBlock(html, 'script'), 'style');
 }
 function candidateFiles(pathname) {
   const clean = pathname.replace(/^\/+/, '');
