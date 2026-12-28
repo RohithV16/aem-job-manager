@@ -69,6 +69,8 @@ function stripNonMarkup(html) {
 const errors = [];
 let pages = 0;
 for (const file of walk(distRoot)) {
+  // Google Search Console HTML-file verification is plain text, not a page.
+  if (/^google[0-9a-f]+\.html$/i.test(path.basename(file))) continue;
   pages += 1;
   const rel = path.relative(distRoot, file);
   const html = stripNonMarkup(fs.readFileSync(file, 'utf8'));
