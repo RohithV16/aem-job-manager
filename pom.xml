@@ -94,7 +94,7 @@
         <maven.resources.version>3.5.0</maven.resources.version>
         <maven.source.version>3.3.1</maven.source.version>
         <maven.javadoc.version>3.12.0</maven.javadoc.version>
-        <maven.enforcer.version>3.7.0</maven.enforcer.version>
+        <maven.enforcer.version>3.8.0</maven.enforcer.version>
         <maven.release.version>3.3.1</maven.release.version>
         <maven.help.version>3.6.0</maven.help.version>
         <versions.maven.version>2.26.0</versions.maven.version>
